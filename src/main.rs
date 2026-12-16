@@ -69,6 +69,7 @@ fn main() -> eframe::Result<()> {
     let audio = WasapiAudioEngine::new(
         cfg_mgr.active.input_device.as_deref(),
         cfg_mgr.active.output_device.as_deref(),
+        cfg_mgr.active.monitor_device.as_deref(),
         cfg_mgr.active.dsp,
     );
 

@@ -13,6 +13,7 @@ use crate::i18n::Language;
 pub struct AppConfig {
     pub input_device: Option<String>,
     pub output_device: Option<String>,
+    pub monitor_device: Option<String>,
     pub language: Language,
     pub window_size: [f32; 2],
     pub dsp: DspConfig,
@@ -23,6 +24,7 @@ impl Default for AppConfig {
         Self {
             input_device: None,
             output_device: None,
+            monitor_device: None,
             language: Language::English,
             window_size: [920.0, 640.0],
             dsp: DspConfig::default(),

@@ -77,12 +77,23 @@ impl RnNoiseStage {
 
     /// Process a buffer in-place with zero heap allocations.
     pub fn process_in_place(&mut self, buffer: &mut [f32]) {
+        self.process_in_place_with_energy(buffer, -120.0, -25.0);
+    }
+
+    /// Process a buffer in-place with energy-assisted VAD hold for sustained singing/notes.
+    pub fn process_in_place_with_energy(
+        &mut self,
+        buffer: &mut [f32],
+        post_gain_rms_dbfs: f32,
+        noise_threshold_dbfs: f32,
+    ) {
         if !self.config.enabled {
             return;
         }
 
         let vad_thresh = self.config.vad_threshold.clamp(0.0, 0.85);
         let grace_frames = ((self.config.vad_grace_ms.max(0.0)) / 10.0).round() as usize;
+        let strong_vocal_energy = post_gain_rms_dbfs >= noise_threshold_dbfs + 12.0;
 
         for sample in buffer.iter_mut() {
             // Scale [-1.0, 1.0] -> i16 range for nnnoiseless
@@ -96,18 +107,19 @@ impl RnNoiseStage {
                 let vad_prob = self.state.process_frame(&mut denoised, &self.in_buf);
                 self.last_vad_prob = vad_prob;
 
-                if vad_prob >= vad_thresh {
+                if vad_prob >= vad_thresh || strong_vocal_energy {
                     self.grace_frames_remaining = grace_frames;
                 } else if self.grace_frames_remaining > 0 {
                     self.grace_frames_remaining -= 1;
                 }
 
                 // When VAD + grace is inactive, smoothly attenuate residual noise floor
-                let target_gate = if self.grace_frames_remaining > 0 || vad_prob >= vad_thresh {
-                    1.0_f32
-                } else {
-                    0.00316_f32 // -50 dB soft floor
-                };
+                let target_gate =
+                    if self.grace_frames_remaining > 0 || vad_prob >= vad_thresh || strong_vocal_energy {
+                        1.0_f32
+                    } else {
+                        0.00316_f32 // -50 dB soft floor
+                    };
 
                 let smooth = if target_gate > self.gate_gain { 0.30 } else { 0.08 };
                 for (i, &s) in denoised.iter().enumerate() {

@@ -440,3 +440,152 @@ fn test_rnnoise_bypass_is_zero_latency_and_telemetry_updates() {
     assert!(snap.output_peak_dbfs <= -0.99);
     let _: &DspTelemetry = pipeline.telemetry();
 }
+
+#[test]
+fn test_hum_notch_filter_attenuates_60hz_and_50hz_plus_2nd_harmonic() {
+    use egui_low_latency_mic_cleanup::dsp::hum_filter::{HumFreq, HumNotchConfig, HumNotchStage};
+
+    for (freq_enum, f1, f2) in [(HumFreq::Hz60, 60.0_f32, 120.0_f32), (HumFreq::Hz50, 50.0, 100.0)] {
+        let mut stage = HumNotchStage::new(
+            INTERNAL_SAMPLE_RATE,
+            HumNotchConfig {
+                enabled: true,
+                frequency: freq_enum,
+            },
+        );
+
+        let len = INTERNAL_SAMPLE_RATE as usize; // 1.0 s
+        let mut hum_buf: Vec<f32> = (0..len)
+            .map(|i| {
+                let t = i as f32 / INTERNAL_SAMPLE_RATE as f32;
+                0.5 * (2.0 * PI * f1 * t).sin() + 0.5 * (2.0 * PI * f2 * t).sin()
+            })
+            .collect();
+        let in_rms = rms_dbfs(&hum_buf[len / 2..]);
+        stage.process_in_place(&mut hum_buf);
+        let out_rms = rms_dbfs(&hum_buf[len / 2..]);
+        assert!(
+            in_rms - out_rms >= 20.0,
+            "Hum notch {:?} expected >= 20 dB attenuation, got {:.2} dB",
+            freq_enum,
+            in_rms - out_rms
+        );
+
+        // 300 Hz vocal warmth must pass with < 1.0 dB loss
+        let mut warmth_buf: Vec<f32> = (0..len)
+            .map(|i| 0.25 * (2.0 * PI * 300.0 * i as f32 / INTERNAL_SAMPLE_RATE as f32).sin())
+            .collect();
+        let w_in = rms_dbfs(&warmth_buf[len / 2..]);
+        stage.process_in_place(&mut warmth_buf);
+        let w_out = rms_dbfs(&warmth_buf[len / 2..]);
+        assert!(
+            (w_in - w_out).abs() < 1.0,
+            "300 Hz warmth should be preserved (< 1 dB loss), got {:.2} dB",
+            (w_in - w_out).abs()
+        );
+    }
+}
+
+#[test]
+fn test_energy_assisted_vad_hold_preserves_sustained_singing_note() {
+    // 1.0 s sustained 440 Hz + 880 Hz tonal note at -24 dBFS raw (-14 dBFS post +10 dB gain, >= +12 dB above -25 dBFS threshold)
+    let len = INTERNAL_SAMPLE_RATE as usize;
+    let amp = db_to_linear(-24.0);
+    let note: Vec<f32> = (0..len)
+        .map(|i| {
+            let t = i as f32 / INTERNAL_SAMPLE_RATE as f32;
+            amp * (0.7 * (2.0 * PI * 440.0 * t).sin() + 0.3 * (2.0 * PI * 880.0 * t).sin())
+        })
+        .collect();
+
+    let mut pipeline = DspPipeline::new(
+        INTERNAL_SAMPLE_RATE,
+        INTERNAL_SAMPLE_RATE,
+        DspConfig::default(),
+    );
+    let mut out = vec![0.0_f32; len];
+    for (in_c, out_c) in note.chunks(FRAME_SIZE).zip(out.chunks_mut(FRAME_SIZE)) {
+        pipeline.process_block(in_c, out_c);
+    }
+
+    // Tail (0.5s..1.0s) must remain strong and not cut out or warble
+    let tail_rms = rms_dbfs(&out[len / 2..]);
+    assert!(
+        tail_rms > -18.0,
+        "Sustained singing note tail should not cut out, got {:.2} dBFS",
+        tail_rms
+    );
+}
+
+#[test]
+fn test_gated_speaking_average_telemetry_tracks_speech_and_holds_during_pause() {
+    let mut pipeline = DspPipeline::new(
+        INTERNAL_SAMPLE_RATE,
+        INTERNAL_SAMPLE_RATE,
+        DspConfig::default(),
+    );
+
+    // 1.0 s speech-level tone (-26 dBFS raw -> -16 dBFS post-gain)
+    let amp = db_to_linear(-26.0);
+    let speech: Vec<f32> = (0..FRAME_SIZE)
+        .map(|i| amp * (2.0 * PI * 220.0 * i as f32 / INTERNAL_SAMPLE_RATE as f32).sin())
+        .collect();
+    let mut out = vec![0.0_f32; FRAME_SIZE];
+    for _ in 0..100 {
+        pipeline.process_block(&speech, &mut out);
+    }
+    let snap_speech = pipeline.telemetry().snapshot();
+    assert!(
+        snap_speech.post_gain_speaking_avg_dbfs > -22.0 && snap_speech.post_gain_speaking_avg_dbfs < -10.0,
+        "Expected post-gain speaking avg in [-22, -10], got {:.2}",
+        snap_speech.post_gain_speaking_avg_dbfs
+    );
+    assert!(
+        snap_speech.output_speaking_avg_dbfs > -16.0 && snap_speech.output_speaking_avg_dbfs < -1.0,
+        "Expected output speaking avg in [-16, -1], got {:.2}",
+        snap_speech.output_speaking_avg_dbfs
+    );
+
+    // 1.0 s silence pause -> speaking average must hold within 3.0 s window
+    let silence = vec![0.0_f32; FRAME_SIZE];
+    for _ in 0..100 {
+        pipeline.process_block(&silence, &mut out);
+    }
+    let snap_pause = pipeline.telemetry().snapshot();
+    assert!(
+        (snap_pause.post_gain_speaking_avg_dbfs - snap_speech.post_gain_speaking_avg_dbfs).abs() < 0.5,
+        "Speaking avg should hold during <3s pause (was {:.2}, now {:.2})",
+        snap_speech.post_gain_speaking_avg_dbfs,
+        snap_pause.post_gain_speaking_avg_dbfs
+    );
+}
+
+#[test]
+fn test_calibrated_developer_tiers_land_in_ideal_output_zone() {
+    let paths = collect_wav_paths();
+    let (mono, sr) = load_wav_mono(&paths[2]); // Bella English
+    let mut base_48k = resample_linear_test(&mono, sr, INTERNAL_SAMPLE_RATE);
+    // Hot-mastered 0 dB reference (-6 dBFS RMS -> -18 dBFS post -12 dB gain)
+    noise_gen::normalize_rms_dbfs(&mut base_48k, -6.0);
+
+    for (trim_db, gain_db) in [(0.0_f32, -12.0_f32), (-12.0, 2.0), (-24.0, 14.0), (-36.0, 26.0)] {
+        let trimmed = apply_gain_db(&base_48k, trim_db);
+        let mut cfg = DspConfig::default();
+        cfg.input_gain.gain_db = gain_db;
+
+        let mut pipeline = DspPipeline::new(INTERNAL_SAMPLE_RATE, INTERNAL_SAMPLE_RATE, cfg);
+        let mut out = vec![0.0_f32; trimmed.len()];
+        for (in_c, out_c) in trimmed.chunks(FRAME_SIZE).zip(out.chunks_mut(FRAME_SIZE)) {
+            pipeline.process_block(in_c, out_c);
+        }
+
+        let snap = pipeline.telemetry().snapshot();
+        assert!(
+            snap.output_speaking_avg_dbfs >= -15.0 && snap.output_speaking_avg_dbfs <= -2.0,
+            "Tier ({} dB trim, {:+} dB gain) speaking avg {:.2} dBFS outside Ideal Output Zone",
+            trim_db,
+            gain_db,
+            snap.output_speaking_avg_dbfs
+        );
+    }
+}

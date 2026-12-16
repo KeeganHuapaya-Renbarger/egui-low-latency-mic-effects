@@ -8,6 +8,7 @@ use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke, Vec2};
 use crate::audio::{AudioBackend, AudioSnapshot, RecorderState};
 use crate::config::ConfigManager;
 use crate::dsp::expander::ExpanderConfig;
+use crate::dsp::hum_filter::HumFreq;
 use crate::dsp::INTERNAL_SAMPLE_RATE;
 use crate::fonts::FontManager;
 use crate::i18n::{strings_for, Language, Strings};
@@ -20,6 +21,16 @@ use crate::noise::{
 pub enum ActiveTab {
     Simple,
     Developer,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EditableSlider {
+    Gain,
+    NoiseThreshold,
+    NoiseReduction,
+    AiIsolation,
+    Compression,
+    LimiterKnee,
 }
 
 /// Interactive synthetic noise mixer state for Developer Mode.
@@ -51,6 +62,19 @@ pub enum TrayEvent {
     Quit,
 }
 
+/// Parse a user-typed numeric string and clamp to `[min, max]`. Returns `None` on empty/invalid text.
+pub fn parse_slider_input(raw: &str, min: f32, max: f32) -> Option<f32> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let val: f32 = trimmed.parse().ok()?;
+    if !val.is_finite() {
+        return None;
+    }
+    Some(val.clamp(min, max))
+}
+
 /// Main `eframe::App` state.
 pub struct MicCleanupApp {
     pub config: ConfigManager,
@@ -65,9 +89,11 @@ pub struct MicCleanupApp {
     dev_input_trim_db: f32,
     dev_bypass_dsp: bool,
     tray_rx: Option<Receiver<TrayEvent>>,
-    minimize_requested: bool,
+    is_hidden_in_tray: bool,
     quit_requested: bool,
     status_note: Option<String>,
+    editing_slider: Option<EditableSlider>,
+    edit_buf: String,
 }
 
 impl MicCleanupApp {
@@ -96,12 +122,14 @@ impl MicCleanupApp {
             output_devices,
             wav_files,
             selected_wav_idx: 0,
-            dev_input_trim_db: 0.0,
+            dev_input_trim_db: -24.0,
             dev_bypass_dsp: false,
             tray_rx,
-            minimize_requested: false,
+            is_hidden_in_tray: false,
             quit_requested: false,
             status_note: None,
+            editing_slider: None,
+            edit_buf: String::new(),
         }
     }
 
@@ -122,12 +150,14 @@ impl MicCleanupApp {
             output_devices,
             wav_files,
             selected_wav_idx: 0,
-            dev_input_trim_db: 0.0,
+            dev_input_trim_db: -24.0,
             dev_bypass_dsp: false,
             tray_rx: None,
-            minimize_requested: false,
+            is_hidden_in_tray: false,
             quit_requested: false,
             status_note: None,
+            editing_slider: None,
+            edit_buf: String::new(),
         }
     }
 
@@ -143,30 +173,51 @@ impl MicCleanupApp {
             buf = apply_gain_db(&buf, self.dev_input_trim_db);
         }
 
+        // Scale noise relative to the active tier's trim so SNR stays consistent
+        let scaled_noise_db = (self.dev_noise.noise_level_db + self.dev_input_trim_db).clamp(-80.0, -6.0);
         let len = buf.len();
         if self.dev_noise.pc_fan {
-            let n = generate_pc_fan_ac(len, INTERNAL_SAMPLE_RATE, self.dev_noise.noise_level_db, 101);
+            let n = generate_pc_fan_ac(len, INTERNAL_SAMPLE_RATE, scaled_noise_db, 101);
             for (s, x) in buf.iter_mut().zip(n.iter()) {
                 *s += *x;
             }
         }
         if self.dev_noise.traffic_rumble {
-            let n = generate_traffic_rumble(len, INTERNAL_SAMPLE_RATE, self.dev_noise.noise_level_db, 202);
+            let n = generate_traffic_rumble(len, INTERNAL_SAMPLE_RATE, scaled_noise_db, 202);
             for (s, x) in buf.iter_mut().zip(n.iter()) {
                 *s += *x;
             }
         }
         if self.dev_noise.hum_hiss {
-            let n = generate_electrical_hum_hiss(len, INTERNAL_SAMPLE_RATE, self.dev_noise.noise_level_db, 303);
+            let n = generate_electrical_hum_hiss(len, INTERNAL_SAMPLE_RATE, scaled_noise_db, 303);
             for (s, x) in buf.iter_mut().zip(n.iter()) {
                 *s += *x;
             }
         }
         if self.dev_noise.loud_spike {
-            inject_loud_spike(&mut buf, INTERNAL_SAMPLE_RATE, 18.0);
+            inject_loud_spike(&mut buf, INTERNAL_SAMPLE_RATE, 18.0 + self.dev_input_trim_db);
         }
 
         Some(buf)
+    }
+
+    fn enter_tray(&mut self, ctx: &egui::Context) {
+        self.is_hidden_in_tray = true;
+        self.wav_files.clear();
+        self.wav_files.shrink_to_fit();
+        self.fonts
+            .trim_unused(ctx, self.config.active.language.font_group());
+        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+        trim_process_working_set();
+    }
+
+    fn restore_from_tray(&mut self, ctx: &egui::Context) {
+        self.is_hidden_in_tray = false;
+        if self.wav_files.is_empty() {
+            self.wav_files = discover_wav_files();
+        }
+        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
     }
 
     fn handle_tray_events(&mut self, ctx: &egui::Context) {
@@ -181,8 +232,7 @@ impl MicCleanupApp {
             }
         }
         if open {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
-            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            self.restore_from_tray(ctx);
         }
         if quit {
             self.quit_requested = true;
@@ -190,8 +240,43 @@ impl MicCleanupApp {
         }
     }
 
+    fn clickable_numeric_value(
+        &mut self,
+        ui: &mut egui::Ui,
+        kind: EditableSlider,
+        value: &mut f32,
+        min: f32,
+        max: f32,
+        formatted: String,
+    ) -> bool {
+        let mut changed = false;
+        if self.editing_slider == Some(kind) {
+            let te = ui.add(
+                egui::TextEdit::singleline(&mut self.edit_buf)
+                    .desired_width(64.0)
+                    .hint_text(formatted),
+            );
+            te.request_focus();
+            let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if enter || te.lost_focus() {
+                if let Some(parsed) = parse_slider_input(&self.edit_buf, min, max) {
+                    *value = parsed;
+                    changed = true;
+                }
+                self.editing_slider = None;
+                self.edit_buf.clear();
+            }
+        } else if ui.selectable_label(false, formatted).clicked() {
+            self.editing_slider = Some(kind);
+            self.edit_buf = format!("{:.1}", *value);
+        }
+        changed
+    }
+
     fn draw_header(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, s: &Strings, snap: &AudioSnapshot) {
         ui.horizontal_wrapped(|ui| {
+            let mut changed_dev = false;
+
             // Input Mic selector
             let in_lbl = ui.label(s.input_mic);
             let cur_in = self
@@ -200,10 +285,9 @@ impl MicCleanupApp {
                 .input_device
                 .clone()
                 .unwrap_or_else(|| "Default".to_string());
-            let mut changed_dev = false;
             let in_combo = egui::ComboBox::from_id_salt("input_mic_combo")
                 .selected_text(&cur_in)
-                .width(150.0)
+                .width(135.0)
                 .show_ui(ui, |ui| {
                     for dev in &self.input_devices {
                         let selected = self.config.active.input_device.as_deref() == Some(dev.as_str());
@@ -215,7 +299,7 @@ impl MicCleanupApp {
                 });
             in_combo.response.labelled_by(in_lbl.id);
 
-            // Output Virtual Cable selector
+            // Virtual Cable Output selector
             let out_lbl = ui.label(s.output_cable);
             let cur_out = self
                 .config
@@ -225,7 +309,7 @@ impl MicCleanupApp {
                 .unwrap_or_else(|| "Default".to_string());
             let out_combo = egui::ComboBox::from_id_salt("output_cable_combo")
                 .selected_text(&cur_out)
-                .width(150.0)
+                .width(135.0)
                 .show_ui(ui, |ui| {
                     for dev in &self.output_devices {
                         let selected = self.config.active.output_device.as_deref() == Some(dev.as_str());
@@ -237,10 +321,33 @@ impl MicCleanupApp {
                 });
             out_combo.response.labelled_by(out_lbl.id);
 
+            // Monitor Output selector (Headphones / Speakers for Mic Check & Dev Test Audio only)
+            let mon_lbl = ui.label(s.monitor_output);
+            let cur_mon = self
+                .config
+                .active
+                .monitor_device
+                .clone()
+                .unwrap_or_else(|| "Default".to_string());
+            let mon_combo = egui::ComboBox::from_id_salt("monitor_output_combo")
+                .selected_text(&cur_mon)
+                .width(135.0)
+                .show_ui(ui, |ui| {
+                    for dev in &self.output_devices {
+                        let selected = self.config.active.monitor_device.as_deref() == Some(dev.as_str());
+                        if ui.selectable_label(selected, dev).clicked() {
+                            self.config.active.monitor_device = Some(dev.clone());
+                            changed_dev = true;
+                        }
+                    }
+                });
+            mon_combo.response.labelled_by(mon_lbl.id);
+
             if changed_dev {
                 self.audio.select_devices(
                     self.config.active.input_device.as_deref(),
                     self.config.active.output_device.as_deref(),
+                    self.config.active.monitor_device.as_deref(),
                 );
             }
 
@@ -248,7 +355,7 @@ impl MicCleanupApp {
             let lang_lbl = ui.label(s.language);
             let lang_resp = egui::ComboBox::from_id_salt("language_combo")
                 .selected_text(self.config.active.language.native_name())
-                .width(130.0)
+                .width(120.0)
                 .show_ui(ui, |ui| {
                     self.fonts.ensure_cjk_for_dropdown(ctx);
                     for &lang in &Language::ALL {
@@ -267,7 +374,6 @@ impl MicCleanupApp {
         ui.add_space(4.0);
 
         ui.horizontal(|ui| {
-            // Two Tabs Only: Simple and Developer
             if ui
                 .selectable_label(self.active_tab == ActiveTab::Simple, s.tab_simple)
                 .clicked()
@@ -305,8 +411,7 @@ impl MicCleanupApp {
 
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui.button(s.minimize_to_tray).clicked() {
-                    self.minimize_requested = true;
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+                    self.enter_tray(ctx);
                 }
                 let total_ms = snap.diagnostics.total_latency_ms();
                 ui.label(format!("{total_ms:.1} ms"));
@@ -314,38 +419,77 @@ impl MicCleanupApp {
         });
     }
 
-    fn draw_simple_tab(&mut self, ui: &mut egui::Ui, s: &Strings, snap: &AudioSnapshot) {
+    fn draw_meters(&mut self, ui: &mut egui::Ui, s: &Strings, snap: &AudioSnapshot) -> bool {
         let mut dsp_changed = false;
 
-        // Meter 1: Mic Input Level (Post-Gain) with Ideal Speech Zone (-24 to -12 dBFS) + draggable Noise Threshold
+        // Meter 1: Full-width Mic Input Level (Post-Gain) + Speaking Avg + Noise Threshold handle
         ui.group(|ui| {
             ui.horizontal(|ui| {
                 ui.strong(s.meter_input_title);
                 ui.label(format!("{:.1} dBFS", snap.post_gain_peak_dbfs.max(-60.0)));
+                let avg_txt = if snap.post_gain_speaking_avg_dbfs > -100.0 {
+                    format!("{}: {:.1} dB", s.speaking_avg, snap.post_gain_speaking_avg_dbfs)
+                } else {
+                    format!("{}: --", s.speaking_avg)
+                };
+                ui.label(avg_txt);
                 ui.colored_label(Color32::from_rgb(100, 210, 120), s.ideal_speech_zone);
             });
             if draw_input_meter_with_threshold(
                 ui,
                 snap.post_gain_peak_dbfs,
+                snap.post_gain_speaking_avg_dbfs,
                 &mut self.config.active.dsp.expander.threshold_dbfs,
             ) {
                 dsp_changed = true;
             }
-            ui.label(format!(
-                "{}: {:.1} dBFS",
-                s.noise_threshold, self.config.active.dsp.expander.threshold_dbfs
-            ));
         });
 
+        ui.add_space(4.0);
+
+        // Meter 2: Full-width Final Processed Output + Speaking Avg + Ideal Output Zone + Peak Cap
+        ui.group(|ui| {
+            ui.horizontal(|ui| {
+                ui.strong(s.meter_output_title);
+                ui.label(format!("{:.1} dBFS", snap.output_peak_dbfs.max(-60.0)));
+                let avg_txt = if snap.output_speaking_avg_dbfs > -100.0 {
+                    format!("{}: {:.1} dB", s.speaking_avg, snap.output_speaking_avg_dbfs)
+                } else {
+                    format!("{}: --", s.speaking_avg)
+                };
+                ui.label(avg_txt);
+                ui.colored_label(Color32::from_rgb(100, 210, 120), s.ideal_output_zone);
+                ui.colored_label(Color32::from_rgb(230, 85, 85), s.peak_cap_marker);
+                ui.label(format!("{}: {:.1} dB", s.gain_reduction, snap.total_gain_reduction_db));
+            });
+            draw_output_meter(ui, snap.output_peak_dbfs, snap.output_speaking_avg_dbfs);
+        });
+
+        dsp_changed
+    }
+
+    fn draw_simple_tab(&mut self, ui: &mut egui::Ui, s: &Strings, snap: &AudioSnapshot) {
+        let mut dsp_changed = self.draw_meters(ui, s, snap);
         ui.add_space(6.0);
 
-        // 5 Horizontal Sliders aligned 1-to-1 with DSP chain
         // 1. Gain (-12.0 to +40.0 dB)
         ui.group(|ui| {
+            let mut gain_val = self.config.active.dsp.input_gain.gain_db;
             let lbl = ui
                 .horizontal(|ui| {
                     let l = ui.strong(s.gain_label);
-                    ui.label(format!("{:+.1} dB", self.config.active.dsp.input_gain.gain_db));
+                    let formatted = format!("{:+.1} dB", gain_val);
+                    if self.clickable_numeric_value(
+                        ui,
+                        EditableSlider::Gain,
+                        &mut gain_val,
+                        -12.0,
+                        40.0,
+                        formatted,
+                    ) {
+                        self.config.active.dsp.input_gain.gain_db = gain_val;
+                        dsp_changed = true;
+                    }
                     l
                 })
                 .inner;
@@ -361,13 +505,58 @@ impl MicCleanupApp {
             ui.small(s.gain_hint);
         });
 
-        // 2. Noise Reduction (0% to 100%, default 65%)
+        // 2. Dedicated Noise Threshold Slider (-60.0 to 0.0 dBFS post-gain)
+        ui.group(|ui| {
+            let mut thresh_val = self.config.active.dsp.expander.threshold_dbfs;
+            let lbl = ui
+                .horizontal(|ui| {
+                    let l = ui.strong(s.noise_threshold);
+                    let formatted = format!("{:.1} dBFS", thresh_val);
+                    if self.clickable_numeric_value(
+                        ui,
+                        EditableSlider::NoiseThreshold,
+                        &mut thresh_val,
+                        -60.0,
+                        0.0,
+                        formatted,
+                    ) {
+                        self.config.active.dsp.expander.threshold_dbfs = thresh_val;
+                        dsp_changed = true;
+                    }
+                    l
+                })
+                .inner;
+            let resp = ui
+                .add(
+                    egui::Slider::new(&mut self.config.active.dsp.expander.threshold_dbfs, -60.0..=0.0)
+                        .show_value(false),
+                )
+                .labelled_by(lbl.id);
+            if resp.changed() {
+                dsp_changed = true;
+            }
+            ui.small(s.noise_threshold_hint);
+        });
+
+        // 3. Noise Reduction (0% to 100%, default 65%)
         ui.group(|ui| {
             let mut macro_pct = self.config.active.dsp.expander.macro_percent();
             let lbl = ui
                 .horizontal(|ui| {
                     let l = ui.strong(s.noise_reduction_label);
-                    ui.label(format!("{:.0}%", macro_pct));
+                    let formatted = format!("{:.0}%", macro_pct);
+                    if self.clickable_numeric_value(
+                        ui,
+                        EditableSlider::NoiseReduction,
+                        &mut macro_pct,
+                        0.0,
+                        100.0,
+                        formatted,
+                    ) {
+                        self.config.active.dsp.expander.threshold_dbfs =
+                            ExpanderConfig::threshold_from_macro_percent(macro_pct);
+                        dsp_changed = true;
+                    }
                     l
                 })
                 .inner;
@@ -382,13 +571,25 @@ impl MicCleanupApp {
             ui.small(s.noise_reduction_hint);
         });
 
-        // 3. AI Voice Isolation (0% to 85%, default 60%) + [ON / OFF] toggle + latency badge
+        // 4. AI Voice Isolation (0% to 85%) + [ON / OFF] toggle + Hum Notch Filter toggle
         ui.group(|ui| {
+            let mut vad_pct = self.config.active.dsp.denoise.vad_threshold * 100.0;
             let lbl = ui
                 .horizontal(|ui| {
                     let l = ui.strong(s.ai_isolation_label);
-                    let vad_pct = self.config.active.dsp.denoise.vad_threshold * 100.0;
-                    ui.label(format!("{:.0}%", vad_pct));
+                    let formatted = format!("{:.0}%", vad_pct);
+                    if self.clickable_numeric_value(
+                        ui,
+                        EditableSlider::AiIsolation,
+                        &mut vad_pct,
+                        0.0,
+                        85.0,
+                        formatted,
+                    ) {
+                        self.config.active.dsp.denoise.vad_threshold =
+                            (vad_pct / 100.0).clamp(0.0, 0.85);
+                        dsp_changed = true;
+                    }
 
                     let on = self.config.active.dsp.denoise.enabled;
                     let toggle_label = if on {
@@ -406,10 +607,39 @@ impl MicCleanupApp {
                         "0.0 ms"
                     };
                     ui.label(lat_text);
+
+                    ui.separator();
+                    let hum_on = self.config.active.dsp.hum_filter.enabled;
+                    if ui
+                        .selectable_label(hum_on, format!("{}: {}", s.hum_filter_label, if hum_on { "ON" } else { "OFF" }))
+                        .clicked()
+                    {
+                        self.config.active.dsp.hum_filter.enabled = !hum_on;
+                        dsp_changed = true;
+                    }
+                    if ui
+                        .selectable_label(
+                            self.config.active.dsp.hum_filter.frequency == HumFreq::Hz60,
+                            "60 Hz",
+                        )
+                        .clicked()
+                    {
+                        self.config.active.dsp.hum_filter.frequency = HumFreq::Hz60;
+                        dsp_changed = true;
+                    }
+                    if ui
+                        .selectable_label(
+                            self.config.active.dsp.hum_filter.frequency == HumFreq::Hz50,
+                            "50 Hz",
+                        )
+                        .clicked()
+                    {
+                        self.config.active.dsp.hum_filter.frequency = HumFreq::Hz50;
+                        dsp_changed = true;
+                    }
                     l
                 })
                 .inner;
-            let mut vad_pct = self.config.active.dsp.denoise.vad_threshold * 100.0;
             let resp = ui
                 .add(egui::Slider::new(&mut vad_pct, 0.0..=85.0).show_value(false))
                 .labelled_by(lbl.id);
@@ -420,12 +650,24 @@ impl MicCleanupApp {
             ui.small(s.ai_isolation_hint);
         });
 
-        // 4. Compression (1.5:1 to 6.0:1, default 3.0:1)
+        // 5. Compression (1.5:1 to 6.0:1, default 3.0:1)
         ui.group(|ui| {
+            let mut ratio_val = self.config.active.dsp.compressor.ratio;
             let lbl = ui
                 .horizontal(|ui| {
                     let l = ui.strong(s.compression_label);
-                    ui.label(format!("{:.1}:1", self.config.active.dsp.compressor.ratio));
+                    let formatted = format!("{:.1}:1", ratio_val);
+                    if self.clickable_numeric_value(
+                        ui,
+                        EditableSlider::Compression,
+                        &mut ratio_val,
+                        1.5,
+                        6.0,
+                        formatted,
+                    ) {
+                        self.config.active.dsp.compressor.ratio = ratio_val;
+                        dsp_changed = true;
+                    }
                     l
                 })
                 .inner;
@@ -441,16 +683,25 @@ impl MicCleanupApp {
             ui.small(s.compression_hint);
         });
 
-        // 5. Soft Knee & Peak Cap (0.0 to 12.0 dB knee, default 8.0 dB | -1.0 dBFS ceiling)
+        // 6. Soft Knee & Peak Cap (0.0 to 12.0 dB knee | -1.0 dBFS ceiling)
         ui.group(|ui| {
+            let mut knee_val = self.config.active.dsp.limiter.knee_db;
             let lbl = ui
                 .horizontal(|ui| {
                     let l = ui.strong(s.limiter_label);
-                    ui.label(format!(
-                        "{:.1} dB | {:.1} dBFS",
-                        self.config.active.dsp.limiter.knee_db,
-                        self.config.active.dsp.limiter.ceiling_dbfs
-                    ));
+                    let formatted = format!("{:.1} dB", knee_val);
+                    if self.clickable_numeric_value(
+                        ui,
+                        EditableSlider::LimiterKnee,
+                        &mut knee_val,
+                        0.0,
+                        12.0,
+                        formatted,
+                    ) {
+                        self.config.active.dsp.limiter.knee_db = knee_val;
+                        dsp_changed = true;
+                    }
+                    ui.label(format!("| {:.1} dBFS", self.config.active.dsp.limiter.ceiling_dbfs));
                     l
                 })
                 .inner;
@@ -466,30 +717,19 @@ impl MicCleanupApp {
             ui.small(s.limiter_hint);
         });
 
-        ui.add_space(6.0);
-
-        // Meter 2: Final Processed Output
-        ui.group(|ui| {
-            ui.horizontal(|ui| {
-                ui.strong(s.meter_output_title);
-                ui.label(format!("{:.1} dBFS", snap.output_peak_dbfs.max(-60.0)));
-                ui.colored_label(Color32::from_rgb(100, 210, 120), s.ideal_output_zone);
-                ui.colored_label(Color32::from_rgb(230, 85, 85), s.peak_cap_marker);
-                ui.label(format!("{}: {:.1} dB", s.gain_reduction, snap.total_gain_reduction_db));
-            });
-            draw_output_meter(ui, snap.output_peak_dbfs);
-        });
-
         if dsp_changed {
             self.sync_dsp_to_audio();
         }
     }
 
     fn draw_developer_tab(&mut self, ui: &mut egui::Ui, s: &Strings, snap: &AudioSnapshot) {
-        // WAV Test Bench Deck
+        let _ = self.draw_meters(ui, s, snap);
+        ui.add_space(6.0);
+
+        // WAV Test Bench Deck + Calibrated Tiers
         ui.group(|ui| {
             let bench_lbl = ui.strong(s.dev_wav_bench);
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 let selected_name = self
                     .wav_files
                     .get(self.selected_wav_idx)
@@ -498,7 +738,7 @@ impl MicCleanupApp {
                     .unwrap_or("No WAVs found");
                 let wav_combo = egui::ComboBox::from_id_salt("dev_wav_combo")
                     .selected_text(selected_name)
-                    .width(340.0)
+                    .width(300.0)
                     .show_ui(ui, |ui| {
                         for (idx, p) in self.wav_files.iter().enumerate() {
                             let label = p
@@ -512,14 +752,20 @@ impl MicCleanupApp {
                     });
                 wav_combo.response.labelled_by(bench_lbl.id);
 
-                ui.label("Input Trim:");
-                for trim in [0.0_f32, -12.0, -24.0, -36.0] {
-                    let lbl = format!("{:.0} dB", trim);
+                // Calibrated 1-click tiers (sets both input trim & matching Gain)
+                for (trim, gain, label) in [
+                    (0.0_f32, -12.0_f32, "0 dB (Hot)"),
+                    (-12.0, 2.0, "-12 dB (Headset)"),
+                    (-24.0, 14.0, "-24 dB (Normal)"),
+                    (-36.0, 26.0, "-36 dB (SM58)"),
+                ] {
                     if ui
-                        .selectable_label((self.dev_input_trim_db - trim).abs() < 0.1, lbl)
+                        .selectable_label((self.dev_input_trim_db - trim).abs() < 0.1, label)
                         .clicked()
                     {
                         self.dev_input_trim_db = trim;
+                        self.config.active.dsp.input_gain.gain_db = gain;
+                        self.sync_dsp_to_audio();
                     }
                 }
             });
@@ -547,17 +793,17 @@ impl MicCleanupApp {
         // Playback & A/B Controls
         ui.group(|ui| {
             ui.horizontal(|ui| {
-                if ui.button("Play Processed").clicked() {
+                if ui.button(s.dev_play_processed).clicked() {
                     if let Some(buf) = self.build_dev_mixed_buffer() {
                         self.audio.play_developer_buffer(buf, true);
                     }
                 }
-                if ui.button("Play Raw (Noisy)").clicked() {
+                if ui.button(s.dev_play_original).clicked() {
                     if let Some(buf) = self.build_dev_mixed_buffer() {
                         self.audio.play_developer_buffer(buf, false);
                     }
                 }
-                if ui.button(s.stop).clicked() {
+                if ui.button(s.dev_stop_test).clicked() {
                     self.audio.stop_developer_playback();
                 }
                 if ui.toggle_value(&mut self.dev_bypass_dsp, s.dev_bypass_dsp).changed() {
@@ -625,12 +871,17 @@ impl MicCleanupApp {
             }
         });
     }
+
     /// Render the full application UI into `ui` (shared by `eframe::App` and `egui_kittest`).
     pub fn render_ui(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         self.fonts
             .ensure_font_group(&ctx, self.config.active.language.font_group());
         self.handle_tray_events(&ctx);
+
+        if self.is_hidden_in_tray {
+            return;
+        }
 
         let snap = self.audio.snapshot();
         let s = strings_for(self.config.active.language);
@@ -654,7 +905,7 @@ impl MicCleanupApp {
             });
         });
 
-        // Keep meters smooth at ~30 Hz when active
+        // Keep meters smooth at ~30 Hz only while window is visible
         ctx.request_repaint_after(std::time::Duration::from_millis(33));
     }
 }
@@ -664,6 +915,21 @@ impl eframe::App for MicCleanupApp {
         self.render_ui(ui);
     }
 }
+
+#[cfg(windows)]
+fn trim_process_working_set() {
+    use windows_sys::Win32::System::ProcessStatus::EmptyWorkingSet;
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, SetProcessWorkingSetSize};
+    // SAFETY: GetCurrentProcess returns a pseudo-handle valid for the calling process.
+    unsafe {
+        let proc = GetCurrentProcess();
+        let _ = SetProcessWorkingSetSize(proc, usize::MAX, usize::MAX);
+        let _ = EmptyWorkingSet(proc);
+    }
+}
+
+#[cfg(not(windows))]
+fn trim_process_working_set() {}
 
 fn db_to_norm(db: f32) -> f32 {
     ((db.clamp(-60.0, 0.0) + 60.0) / 60.0).clamp(0.0, 1.0)
@@ -676,6 +942,7 @@ fn norm_to_db(norm: f32) -> f32 {
 fn draw_input_meter_with_threshold(
     ui: &mut egui::Ui,
     peak_dbfs: f32,
+    speaking_avg_dbfs: f32,
     threshold_dbfs: &mut f32,
 ) -> bool {
     let desired = Vec2::new(ui.available_width(), 22.0);
@@ -701,6 +968,15 @@ fn draw_input_meter_with_threshold(
         Color32::from_rgb(80, 200, 120),
     );
 
+    // Speaking Average vertical line
+    if speaking_avg_dbfs > -100.0 {
+        let avg_x = rect.left() + rect.width() * db_to_norm(speaking_avg_dbfs);
+        painter.line_segment(
+            [Pos2::new(avg_x, rect.top()), Pos2::new(avg_x, rect.bottom())],
+            Stroke::new(2.0, Color32::from_rgb(235, 240, 250)),
+        );
+    }
+
     // Draggable Noise Threshold handle
     let thresh_x = rect.left() + rect.width() * db_to_norm(*threshold_dbfs);
     painter.line_segment(
@@ -718,7 +994,7 @@ fn draw_input_meter_with_threshold(
     false
 }
 
-fn draw_output_meter(ui: &mut egui::Ui, peak_dbfs: f32) {
+fn draw_output_meter(ui: &mut egui::Ui, peak_dbfs: f32, speaking_avg_dbfs: f32) {
     let desired = Vec2::new(ui.available_width(), 22.0);
     let (rect, _) = ui.allocate_exact_size(desired, Sense::hover());
     let painter = ui.painter_at(rect);
@@ -741,6 +1017,15 @@ fn draw_output_meter(ui: &mut egui::Ui, peak_dbfs: f32) {
         3.0,
         Color32::from_rgb(95, 175, 240),
     );
+
+    // Speaking Average vertical line
+    if speaking_avg_dbfs > -100.0 {
+        let avg_x = rect.left() + rect.width() * db_to_norm(speaking_avg_dbfs);
+        painter.line_segment(
+            [Pos2::new(avg_x, rect.top()), Pos2::new(avg_x, rect.bottom())],
+            Stroke::new(2.0, Color32::from_rgb(235, 240, 250)),
+        );
+    }
 
     // Red -1.0 dBFS Peak Cap marker
     let cap_x = rect.left() + rect.width() * db_to_norm(-1.0);

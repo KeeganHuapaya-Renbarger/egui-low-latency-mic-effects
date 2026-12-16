@@ -1,10 +1,10 @@
-//! Real-time WASAPI audio engine, lock-free ringbuf bridge, and 5-second mic check recorder.
+//! Real-time WASAPI audio engine (16/24/32-bit), dual outputs (Virtual Cable + Monitor), and 5s recorder.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::Arc;
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use cpal::{BufferSize, SampleFormat, Stream, StreamConfig};
+use cpal::{BufferSize, Sample, SampleFormat, SizedSample, Stream, StreamConfig};
 use ringbuf::traits::{Consumer, Observer, Producer, Split};
 use ringbuf::HeapRb;
 
@@ -60,8 +60,10 @@ impl AudioDiagnostics {
 pub struct AudioSnapshot {
     pub post_gain_peak_dbfs: f32,
     pub post_gain_rms_dbfs: f32,
+    pub post_gain_speaking_avg_dbfs: f32,
     pub output_peak_dbfs: f32,
     pub output_rms_dbfs: f32,
+    pub output_speaking_avg_dbfs: f32,
     pub total_gain_reduction_db: f32,
     pub recorder_state: RecorderState,
     pub recorder_progress: f32,
@@ -73,7 +75,7 @@ pub struct AudioSnapshot {
 pub trait AudioBackend {
     fn list_input_devices(&self) -> Vec<String>;
     fn list_output_devices(&self) -> Vec<String>;
-    fn select_devices(&mut self, input: Option<&str>, output: Option<&str>);
+    fn select_devices(&mut self, input: Option<&str>, output: Option<&str>, monitor: Option<&str>);
     fn update_dsp_config(&mut self, config: DspConfig);
     fn set_bypass_dsp(&mut self, bypass: bool);
     fn start_recording_5s(&mut self);
@@ -91,9 +93,14 @@ enum ControlMsg {
     SetBypass(bool),
     StartRecord,
     StopRecorder,
-    PlayProcessed,
-    PlayRaw,
-    StopDevPlay,
+}
+
+#[derive(Clone, Copy)]
+enum MonitorMsg {
+    SetDsp(DspConfig),
+    SetBypass(bool),
+    PlayRecorded { processed: bool },
+    Stop,
 }
 
 struct DevPlayMsg {
@@ -101,16 +108,24 @@ struct DevPlayMsg {
     processed: bool,
 }
 
+struct SharedRecBuffer {
+    raw_48k: Vec<f32>,
+    proc_48k: Vec<f32>,
+}
+
 #[derive(Default)]
 struct SharedTelemetry {
     post_gain_peak_bits: AtomicU32,
     post_gain_rms_bits: AtomicU32,
+    post_gain_speaking_avg_bits: AtomicU32,
     output_peak_bits: AtomicU32,
     output_rms_bits: AtomicU32,
+    output_speaking_avg_bits: AtomicU32,
     total_gr_bits: AtomicU32,
     recorder_state: AtomicU32,
     recorder_progress_bits: AtomicU32,
     has_recording: AtomicBool,
+    recorded_len: AtomicU64,
     dsp_latency_bits: AtomicU32,
     xrun_count: AtomicU64,
 }
@@ -121,12 +136,15 @@ impl SharedTelemetry {
         Self {
             post_gain_peak_bits: AtomicU32::new(neg_inf),
             post_gain_rms_bits: AtomicU32::new(neg_inf),
+            post_gain_speaking_avg_bits: AtomicU32::new(neg_inf),
             output_peak_bits: AtomicU32::new(neg_inf),
             output_rms_bits: AtomicU32::new(neg_inf),
+            output_speaking_avg_bits: AtomicU32::new(neg_inf),
             total_gr_bits: AtomicU32::new(0.0_f32.to_bits()),
             recorder_state: AtomicU32::new(RecorderState::Idle as u32),
             recorder_progress_bits: AtomicU32::new(0.0_f32.to_bits()),
             has_recording: AtomicBool::new(false),
+            recorded_len: AtomicU64::new(0),
             dsp_latency_bits: AtomicU32::new(10.0_f32.to_bits()),
             xrun_count: AtomicU64::new(0),
         }
@@ -138,8 +156,11 @@ pub struct WasapiAudioEngine {
     host: cpal::Host,
     input_stream: Option<Stream>,
     output_stream: Option<Stream>,
+    monitor_stream: Option<Stream>,
     ctrl_prod: Option<ringbuf::HeapProd<ControlMsg>>,
+    mon_prod: Option<ringbuf::HeapProd<MonitorMsg>>,
     dev_prod: Option<ringbuf::HeapProd<DevPlayMsg>>,
+    rec_prod: Option<ringbuf::HeapProd<SharedRecBuffer>>,
     telemetry: Arc<SharedTelemetry>,
     diagnostics: AudioDiagnostics,
     current_config: DspConfig,
@@ -148,20 +169,28 @@ pub struct WasapiAudioEngine {
 
 impl WasapiAudioEngine {
     /// Initialize WASAPI host and start streams for optional saved device names.
-    pub fn new(input_name: Option<&str>, output_name: Option<&str>, config: DspConfig) -> Self {
+    pub fn new(
+        input_name: Option<&str>,
+        output_name: Option<&str>,
+        monitor_name: Option<&str>,
+        config: DspConfig,
+    ) -> Self {
         let host = cpal::default_host();
         let mut engine = Self {
             host,
             input_stream: None,
             output_stream: None,
+            monitor_stream: None,
             ctrl_prod: None,
+            mon_prod: None,
             dev_prod: None,
+            rec_prod: None,
             telemetry: Arc::new(SharedTelemetry::new()),
             diagnostics: AudioDiagnostics::default(),
             current_config: config,
             bypass_dsp: false,
         };
-        engine.select_devices(input_name, output_name);
+        engine.select_devices(input_name, output_name, monitor_name);
         engine
     }
 
@@ -192,12 +221,19 @@ impl WasapiAudioEngine {
             let _ = prod.try_push(msg);
         }
     }
+
+    fn push_mon(&mut self, msg: MonitorMsg) {
+        if let Some(prod) = &mut self.mon_prod {
+            let _ = prod.try_push(msg);
+        }
+    }
 }
 
 impl Drop for WasapiAudioEngine {
     fn drop(&mut self) {
         self.input_stream.take();
         self.output_stream.take();
+        self.monitor_stream.take();
     }
 }
 
@@ -216,10 +252,10 @@ impl AudioBackend for WasapiAudioEngine {
         devs.filter_map(|d| device_name(&d)).collect()
     }
 
-    fn select_devices(&mut self, input: Option<&str>, output: Option<&str>) {
-        // Stop existing streams cleanly before re-opening
+    fn select_devices(&mut self, input: Option<&str>, output: Option<&str>, monitor: Option<&str>) {
         self.input_stream.take();
         self.output_stream.take();
+        self.monitor_stream.take();
 
         let Some(in_dev) = self.find_input_device(input) else {
             return;
@@ -227,6 +263,7 @@ impl AudioBackend for WasapiAudioEngine {
         let Some(out_dev) = self.find_output_device(output) else {
             return;
         };
+        let mon_dev = self.find_output_device(monitor);
 
         let Ok(in_def) = in_dev.default_input_config() else {
             return;
@@ -240,7 +277,7 @@ impl AudioBackend for WasapiAudioEngine {
         let in_channels = in_def.channels() as usize;
         let out_channels = out_def.channels() as usize;
 
-        let in_frames = (in_rate / 100).max(128); // ~10 ms target
+        let in_frames = (in_rate / 100).max(128);
         let out_frames = (out_rate / 100).max(128);
 
         let in_cfg = StreamConfig {
@@ -269,274 +306,337 @@ impl AudioBackend for WasapiAudioEngine {
             xrun_count: 0,
         };
 
-        let (mut audio_prod, mut audio_cons) = HeapRb::<f32>::new(RING_CAP).split();
+        let (audio_prod, mut audio_cons) = HeapRb::<f32>::new(RING_CAP).split();
         let (ctrl_prod, mut ctrl_cons) = HeapRb::<ControlMsg>::new(64).split();
+        let (mon_prod, mut mon_cons) = HeapRb::<MonitorMsg>::new(64).split();
         let (dev_prod, mut dev_cons) = HeapRb::<DevPlayMsg>::new(8).split();
+        let (mut rec_prod_to_mon, mut rec_cons_mon) = HeapRb::<SharedRecBuffer>::new(2).split();
+        let (rec_prod, _) = HeapRb::<SharedRecBuffer>::new(1).split();
+
         self.ctrl_prod = Some(ctrl_prod);
+        self.mon_prod = Some(mon_prod);
         self.dev_prod = Some(dev_prod);
+        self.rec_prod = Some(rec_prod);
 
         let telem_in = Arc::clone(&self.telemetry);
-        let in_fmt = in_def.sample_format();
-        let input_stream = match in_fmt {
-            SampleFormat::F32 => in_dev.build_input_stream(
-                in_cfg,
-                move |data: &[f32], _| {
-                    push_mono_f32(data, in_channels, &mut audio_prod, &telem_in);
-                },
-                move |_| {},
-                None,
-            ),
-            SampleFormat::I16 => in_dev.build_input_stream(
-                in_cfg,
-                move |data: &[i16], _| {
-                    for frame in data.chunks(in_channels.max(1)) {
-                        let sum: f32 = frame.iter().map(|&s| s as f32 / 32768.0).sum();
-                        if audio_prod.try_push(sum / frame.len().max(1) as f32).is_err() {
-                            telem_in.xrun_count.fetch_add(1, Ordering::Relaxed);
-                            break;
-                        }
-                    }
-                },
-                move |_| {},
-                None,
-            ),
-            _ => return,
-        };
+        let input_stream = build_input_for_format(
+            &in_dev,
+            in_def.sample_format(),
+            in_cfg,
+            in_channels,
+            audio_prod,
+            telem_in,
+        );
 
+        // Virtual Cable Output stream: continuous low-latency processed mic audio ONLY
         let mut dsp = DspPipeline::new(in_rate, out_rate, self.current_config);
         let mut raw_resampler = WindowedSincResampler::new(in_rate, INTERNAL_SAMPLE_RATE);
-        let mut play_resampler = WindowedSincResampler::new(INTERNAL_SAMPLE_RATE, out_rate);
-
-        // Pre-allocate all callback buffers upfront (0 heap allocations in callback)
+        let mut proc_resampler = WindowedSincResampler::new(out_rate, INTERNAL_SAMPLE_RATE);
         let mut in_scratch = vec![0.0_f32; 8192];
         let mut out_scratch = vec![0.0_f32; 8192];
         let mut rec_raw_scratch = vec![0.0_f32; 8192];
-        let mut rec_proc_48k = vec![0.0_f32; FIVE_SEC_SAMPLES];
+        let mut rec_proc_scratch = vec![0.0_f32; 8192];
         let mut rec_raw_48k = vec![0.0_f32; FIVE_SEC_SAMPLES];
+        let mut rec_proc_48k = vec![0.0_f32; FIVE_SEC_SAMPLES];
         let mut rec_len: usize = 0;
-        let mut play_pos: usize = 0;
-        let mut rec_state = RecorderState::Idle;
+        let mut rec_active = false;
         let mut bypass_dsp = self.bypass_dsp;
-
-        let mut dev_buf: Option<DevPlayMsg> = None;
-        let mut dev_pos: usize = 0;
-        let mut dev_dsp = DspPipeline::new(INTERNAL_SAMPLE_RATE, out_rate, self.current_config);
-        let mut dev_play_resampler = WindowedSincResampler::new(INTERNAL_SAMPLE_RATE, out_rate);
-
         let telem_out = Arc::clone(&self.telemetry);
-        let out_fmt = out_def.sample_format();
-        let output_stream = match out_fmt {
-            SampleFormat::F32 => out_dev.build_output_stream(
-                out_cfg,
-                move |data: &mut [f32], _| {
-                    while let Some(msg) = ctrl_cons.try_pop() {
+
+        let mut cable_cb = move |out_buf: &mut [f32]| {
+            while let Some(msg) = ctrl_cons.try_pop() {
+                match msg {
+                    ControlMsg::SetDsp(c) => {
+                        dsp.set_config(c);
+                        let ms: f32 = if c.denoise.enabled && !bypass_dsp {
+                            10.0
+                        } else {
+                            0.0
+                        };
+                        telem_out.dsp_latency_bits.store(ms.to_bits(), Ordering::Relaxed);
+                    }
+                    ControlMsg::SetBypass(b) => {
+                        bypass_dsp = b;
+                    }
+                    ControlMsg::StartRecord => {
+                        rec_len = 0;
+                        rec_active = true;
+                        telem_out.has_recording.store(false, Ordering::Relaxed);
+                        telem_out.recorded_len.store(0, Ordering::Relaxed);
+                        telem_out
+                            .recorder_state
+                            .store(RecorderState::Recording as u32, Ordering::Relaxed);
+                    }
+                    ControlMsg::StopRecorder => {
+                        if rec_active {
+                            rec_active = false;
+                            if rec_len > 0 {
+                                let _ = rec_prod_to_mon.try_push(SharedRecBuffer {
+                                    raw_48k: rec_raw_48k[..rec_len].to_vec(),
+                                    proc_48k: rec_proc_48k[..rec_len].to_vec(),
+                                });
+                                telem_out.recorded_len.store(rec_len as u64, Ordering::Relaxed);
+                                telem_out.has_recording.store(true, Ordering::Relaxed);
+                            }
+                            telem_out
+                                .recorder_state
+                                .store(RecorderState::Idle as u32, Ordering::Relaxed);
+                        }
+                    }
+                }
+            }
+
+            let frames_needed = out_buf.len() / out_channels.max(1);
+            let expected_in = ((frames_needed as f64 * in_rate as f64 / out_rate as f64).ceil()
+                as usize)
+                .min(in_scratch.len());
+            let available = audio_cons.occupied_len();
+            let read_n = expected_in.min(available);
+            for s in in_scratch[..read_n].iter_mut() {
+                *s = audio_cons.try_pop().unwrap_or(0.0);
+            }
+            if read_n < expected_in {
+                in_scratch[read_n..expected_in].fill(0.0);
+            }
+
+            let out_cap = frames_needed.min(out_scratch.len());
+            let out_n = if bypass_dsp {
+                let n = read_n.min(out_cap);
+                out_scratch[..n].copy_from_slice(&in_scratch[..n]);
+                n
+            } else {
+                dsp.process_resampled(&in_scratch[..expected_in], &mut out_scratch[..out_cap])
+            };
+
+            if rec_active {
+                let n_raw = raw_resampler.process(&in_scratch[..expected_in], &mut rec_raw_scratch);
+                let n_proc = proc_resampler.process(&out_scratch[..out_n], &mut rec_proc_scratch);
+                let space = FIVE_SEC_SAMPLES.saturating_sub(rec_len);
+                let copy_n = n_raw.min(space);
+                if copy_n > 0 {
+                    rec_raw_48k[rec_len..rec_len + copy_n].copy_from_slice(&rec_raw_scratch[..copy_n]);
+                    let p_copy = copy_n.min(n_proc);
+                    rec_proc_48k[rec_len..rec_len + p_copy]
+                        .copy_from_slice(&rec_proc_scratch[..p_copy]);
+                    if p_copy < copy_n {
+                        rec_proc_48k[rec_len + p_copy..rec_len + copy_n].fill(0.0);
+                    }
+                    rec_len += copy_n;
+                }
+                let prog = rec_len as f32 / FIVE_SEC_SAMPLES as f32;
+                telem_out
+                    .recorder_progress_bits
+                    .store(prog.to_bits(), Ordering::Relaxed);
+                if rec_len >= FIVE_SEC_SAMPLES {
+                    rec_active = false;
+                    let _ = rec_prod_to_mon.try_push(SharedRecBuffer {
+                        raw_48k: rec_raw_48k[..rec_len].to_vec(),
+                        proc_48k: rec_proc_48k[..rec_len].to_vec(),
+                    });
+                    telem_out.recorded_len.store(rec_len as u64, Ordering::Relaxed);
+                    telem_out.has_recording.store(true, Ordering::Relaxed);
+                    telem_out
+                        .recorder_state
+                        .store(RecorderState::Idle as u32, Ordering::Relaxed);
+                }
+            }
+
+            let snap = dsp.telemetry().snapshot();
+            telem_out
+                .post_gain_peak_bits
+                .store(snap.post_gain_peak_dbfs.to_bits(), Ordering::Relaxed);
+            telem_out
+                .post_gain_rms_bits
+                .store(snap.post_gain_rms_dbfs.to_bits(), Ordering::Relaxed);
+            telem_out
+                .post_gain_speaking_avg_bits
+                .store(snap.post_gain_speaking_avg_dbfs.to_bits(), Ordering::Relaxed);
+            telem_out
+                .output_peak_bits
+                .store(snap.output_peak_dbfs.to_bits(), Ordering::Relaxed);
+            telem_out
+                .output_rms_bits
+                .store(snap.output_rms_dbfs.to_bits(), Ordering::Relaxed);
+            telem_out
+                .output_speaking_avg_bits
+                .store(snap.output_speaking_avg_dbfs.to_bits(), Ordering::Relaxed);
+            telem_out
+                .total_gr_bits
+                .store(snap.total_gain_reduction_db.to_bits(), Ordering::Relaxed);
+
+            let copy_len = out_n.min(frames_needed);
+            out_buf[..copy_len * out_channels].fill(0.0);
+            for (i, &sample) in out_scratch[..copy_len].iter().enumerate() {
+                for ch in 0..out_channels {
+                    out_buf[i * out_channels + ch] = sample;
+                }
+            }
+            if copy_len < frames_needed {
+                out_buf[copy_len * out_channels..].fill(0.0);
+            }
+        };
+
+        let output_stream =
+            build_output_for_format(&out_dev, out_def.sample_format(), out_cfg, move |buf| {
+                cable_cb(buf);
+            });
+
+        // Monitor Output stream: auditions 5s Mic Check & Developer Test Audio ONLY
+        let monitor_stream = if let Some(m_dev) = mon_dev {
+            if let Ok(m_def) = m_dev.default_output_config() {
+                let m_rate = m_def.sample_rate();
+                let m_channels = m_def.channels() as usize;
+                let m_frames = (m_rate / 100).max(128);
+                let m_cfg = StreamConfig {
+                    channels: m_def.channels(),
+                    sample_rate: m_def.sample_rate(),
+                    buffer_size: BufferSize::Fixed(m_frames),
+                };
+
+                let mut mon_dsp = DspPipeline::new(INTERNAL_SAMPLE_RATE, m_rate, self.current_config);
+                let mut mon_resampler = WindowedSincResampler::new(INTERNAL_SAMPLE_RATE, m_rate);
+                let mut mon_scratch = vec![0.0_f32; 8192];
+                let mut mon_rec: Option<SharedRecBuffer> = None;
+                let mut mon_play_processed = true;
+                let mut mon_play_active = false;
+                let mut mon_pos: usize = 0;
+                let mut mon_dev_buf: Option<DevPlayMsg> = None;
+                let mut mon_dev_pos: usize = 0;
+                let mut mon_bypass = self.bypass_dsp;
+                let telem_mon = Arc::clone(&self.telemetry);
+
+                let mon_cb = move |out_buf: &mut [f32]| {
+                    while let Some(new_rec) = rec_cons_mon.try_pop() {
+                        mon_rec = Some(new_rec);
+                    }
+                    while let Some(msg) = mon_cons.try_pop() {
                         match msg {
-                            ControlMsg::SetDsp(c) => {
-                                dsp.set_config(c);
-                                dev_dsp.set_config(c);
-                                let ms: f32 = if c.denoise.enabled && !bypass_dsp {
-                                    10.0
-                                } else {
-                                    0.0
-                                };
-                                telem_out.dsp_latency_bits.store(ms.to_bits(), Ordering::Relaxed);
-                            }
-                            ControlMsg::SetBypass(b) => {
-                                bypass_dsp = b;
-                            }
-                            ControlMsg::StartRecord => {
-                                rec_len = 0;
-                                play_pos = 0;
-                                rec_state = RecorderState::Recording;
-                                telem_out.has_recording.store(false, Ordering::Relaxed);
-                            }
-                            ControlMsg::StopRecorder => {
-                                rec_state = RecorderState::Idle;
-                                play_pos = 0;
-                            }
-                            ControlMsg::PlayProcessed => {
-                                if rec_len > 0 {
-                                    play_pos = 0;
-                                    rec_state = RecorderState::PlayingProcessed;
+                            MonitorMsg::SetDsp(c) => mon_dsp.set_config(c),
+                            MonitorMsg::SetBypass(b) => mon_bypass = b,
+                            MonitorMsg::PlayRecorded { processed } => {
+                                if mon_rec.is_some() {
+                                    mon_play_processed = processed;
+                                    mon_pos = 0;
+                                    mon_play_active = true;
+                                    mon_dev_buf = None;
+                                    let st = if processed {
+                                        RecorderState::PlayingProcessed
+                                    } else {
+                                        RecorderState::PlayingRaw
+                                    };
+                                    telem_mon.recorder_state.store(st as u32, Ordering::Relaxed);
                                 }
                             }
-                            ControlMsg::PlayRaw => {
-                                if rec_len > 0 {
-                                    play_pos = 0;
-                                    rec_state = RecorderState::PlayingRaw;
+                            MonitorMsg::Stop => {
+                                mon_play_active = false;
+                                mon_dev_buf = None;
+                                mon_pos = 0;
+                                mon_dev_pos = 0;
+                                if telem_mon.recorder_state.load(Ordering::Relaxed)
+                                    != RecorderState::Recording as u32
+                                {
+                                    telem_mon
+                                        .recorder_state
+                                        .store(RecorderState::Idle as u32, Ordering::Relaxed);
                                 }
-                            }
-                            ControlMsg::StopDevPlay => {
-                                dev_buf = None;
-                                dev_pos = 0;
                             }
                         }
                     }
 
                     if let Some(new_dev) = dev_cons.try_pop() {
-                        dev_buf = Some(new_dev);
-                        dev_pos = 0;
+                        mon_dev_buf = Some(new_dev);
+                        mon_dev_pos = 0;
+                        mon_play_active = false;
                     }
 
-                    let frames_needed = data.len() / out_channels.max(1);
-                    let expected_in = ((frames_needed as f64 * in_rate as f64 / out_rate as f64)
-                        .ceil() as usize)
-                        .min(in_scratch.len());
+                    let frames_needed = out_buf.len() / m_channels.max(1);
+                    let out_cap = frames_needed.min(mon_scratch.len());
+                    let mut out_n = 0usize;
 
-                    let available = audio_cons.occupied_len();
-                    let read_n = expected_in.min(available);
-                    for s in in_scratch[..read_n].iter_mut() {
-                        *s = audio_cons.try_pop().unwrap_or(0.0);
-                    }
-                    if read_n < expected_in {
-                        for s in in_scratch[read_n..expected_in].iter_mut() {
-                            *s = 0.0;
-                        }
-                    }
-
-                    let out_cap = frames_needed.min(out_scratch.len());
-
-                    // Developer Mode audition playback overrides live mic output
-                    if let Some(ref db) = dev_buf {
-                        let remaining = db.samples_48k.len().saturating_sub(dev_pos);
+                    if let Some(ref db) = mon_dev_buf {
+                        let remaining = db.samples_48k.len().saturating_sub(mon_dev_pos);
                         let take_48k = ((frames_needed as f64 * INTERNAL_SAMPLE_RATE as f64
-                            / out_rate as f64)
+                            / m_rate as f64)
                             .ceil() as usize)
                             .min(remaining)
                             .min(8192);
-                        let out_n = if db.processed && !bypass_dsp {
-                            dev_dsp.process_resampled(
-                                &db.samples_48k[dev_pos..dev_pos + take_48k],
-                                &mut out_scratch[..out_cap],
+                        out_n = if db.processed && !mon_bypass {
+                            mon_dsp.process_resampled(
+                                &db.samples_48k[mon_dev_pos..mon_dev_pos + take_48k],
+                                &mut mon_scratch[..out_cap],
                             )
                         } else {
-                            dev_play_resampler.process(
-                                &db.samples_48k[dev_pos..dev_pos + take_48k],
-                                &mut out_scratch[..out_cap],
+                            mon_resampler.process(
+                                &db.samples_48k[mon_dev_pos..mon_dev_pos + take_48k],
+                                &mut mon_scratch[..out_cap],
                             )
                         };
-                        dev_pos += take_48k;
-                        write_mono_to_interleaved(data, out_channels, &out_scratch[..out_n]);
-                        if dev_pos >= db.samples_48k.len() {
-                            dev_buf = None;
-                            dev_pos = 0;
+                        mon_dev_pos += take_48k;
+                        if mon_dev_pos >= db.samples_48k.len() {
+                            mon_dev_buf = None;
+                            mon_dev_pos = 0;
                         }
-                        return;
-                    }
-
-                    // Mic Check playback (Processed or Raw)
-                    if matches!(
-                        rec_state,
-                        RecorderState::PlayingProcessed | RecorderState::PlayingRaw
-                    ) {
-                        let src = if rec_state == RecorderState::PlayingProcessed {
-                            &rec_proc_48k[..rec_len]
-                        } else {
-                            &rec_raw_48k[..rec_len]
-                        };
-                        let take_48k = ((frames_needed as f64 * INTERNAL_SAMPLE_RATE as f64
-                            / out_rate as f64)
-                            .ceil() as usize)
-                            .min(src.len().saturating_sub(play_pos));
-                        let out_n = play_resampler.process(
-                            &src[play_pos..play_pos + take_48k],
-                            &mut out_scratch[..out_cap],
-                        );
-                        play_pos += take_48k;
-                        write_mono_to_interleaved(data, out_channels, &out_scratch[..out_n]);
-
-                        let prog = if rec_len > 0 {
-                            play_pos as f32 / rec_len as f32
-                        } else {
-                            0.0
-                        };
-                        telem_out
-                            .recorder_progress_bits
-                            .store(prog.to_bits(), Ordering::Relaxed);
-                        if play_pos >= rec_len {
-                            rec_state = RecorderState::Idle;
-                        }
-                        telem_out
-                            .recorder_state
-                            .store(rec_state as u32, Ordering::Relaxed);
-                        return;
-                    }
-
-                    // Normal live DSP processing
-                    let out_n = if bypass_dsp {
-                        let n = read_n.min(out_cap);
-                        out_scratch[..n].copy_from_slice(&in_scratch[..n]);
-                        n
-                    } else {
-                        dsp.process_resampled(
-                            &in_scratch[..expected_in],
-                            &mut out_scratch[..out_cap],
-                        )
-                    };
-
-                    if rec_state == RecorderState::Recording {
-                        let n48 = raw_resampler.process(
-                            &in_scratch[..expected_in],
-                            &mut rec_raw_scratch,
-                        );
-                        let space = FIVE_SEC_SAMPLES.saturating_sub(rec_len);
-                        let copy_n = n48.min(space);
-                        if copy_n > 0 {
-                            rec_raw_48k[rec_len..rec_len + copy_n]
-                                .copy_from_slice(&rec_raw_scratch[..copy_n]);
-                            // Store processed audio in rec_proc_48k (using out_scratch scaled/copied)
-                            let p_copy = copy_n.min(out_n);
-                            rec_proc_48k[rec_len..rec_len + p_copy]
-                                .copy_from_slice(&out_scratch[..p_copy]);
-                            if p_copy < copy_n {
-                                rec_proc_48k[rec_len + p_copy..rec_len + copy_n].fill(0.0);
+                    } else if mon_play_active {
+                        if let Some(ref rec) = mon_rec {
+                            let src = if mon_play_processed {
+                                &rec.proc_48k
+                            } else {
+                                &rec.raw_48k
+                            };
+                            let take_48k = ((frames_needed as f64 * INTERNAL_SAMPLE_RATE as f64
+                                / m_rate as f64)
+                                .ceil() as usize)
+                                .min(src.len().saturating_sub(mon_pos));
+                            out_n = mon_resampler.process(
+                                &src[mon_pos..mon_pos + take_48k],
+                                &mut mon_scratch[..out_cap],
+                            );
+                            mon_pos += take_48k;
+                            let prog = if !src.is_empty() {
+                                mon_pos as f32 / src.len() as f32
+                            } else {
+                                0.0
+                            };
+                            telem_mon
+                                .recorder_progress_bits
+                                .store(prog.to_bits(), Ordering::Relaxed);
+                            if mon_pos >= src.len() {
+                                mon_play_active = false;
+                                telem_mon
+                                    .recorder_state
+                                    .store(RecorderState::Idle as u32, Ordering::Relaxed);
                             }
-                            rec_len += copy_n;
-                        }
-                        let prog = rec_len as f32 / FIVE_SEC_SAMPLES as f32;
-                        telem_out
-                            .recorder_progress_bits
-                            .store(prog.to_bits(), Ordering::Relaxed);
-                        if rec_len >= FIVE_SEC_SAMPLES {
-                            rec_state = RecorderState::Idle;
-                            telem_out.has_recording.store(true, Ordering::Relaxed);
                         }
                     }
 
-                    telem_out
-                        .recorder_state
-                        .store(rec_state as u32, Ordering::Relaxed);
+                    let copy_len = out_n.min(frames_needed);
+                    for (i, &sample) in mon_scratch[..copy_len].iter().enumerate() {
+                        for ch in 0..m_channels {
+                            out_buf[i * m_channels + ch] = sample;
+                        }
+                    }
+                    if copy_len < frames_needed {
+                        out_buf[copy_len * m_channels..].fill(0.0);
+                    }
+                };
 
-                    let snap = dsp.telemetry().snapshot();
-                    telem_out
-                        .post_gain_peak_bits
-                        .store(snap.post_gain_peak_dbfs.to_bits(), Ordering::Relaxed);
-                    telem_out
-                        .post_gain_rms_bits
-                        .store(snap.post_gain_rms_dbfs.to_bits(), Ordering::Relaxed);
-                    telem_out
-                        .output_peak_bits
-                        .store(snap.output_peak_dbfs.to_bits(), Ordering::Relaxed);
-                    telem_out
-                        .output_rms_bits
-                        .store(snap.output_rms_dbfs.to_bits(), Ordering::Relaxed);
-                    telem_out
-                        .total_gr_bits
-                        .store(snap.total_gain_reduction_db.to_bits(), Ordering::Relaxed);
-
-                    write_mono_to_interleaved(data, out_channels, &out_scratch[..out_n]);
-                },
-                move |_| {},
-                None,
-            ),
-            _ => return,
+                build_output_for_format(&m_dev, m_def.sample_format(), m_cfg, mon_cb)
+            } else {
+                None
+            }
+        } else {
+            None
         };
 
-        if let (Ok(in_s), Ok(out_s)) = (input_stream, output_stream) {
+        if let (Some(in_s), Some(out_s)) = (input_stream, output_stream) {
             let _ = in_s.play();
             let _ = out_s.play();
             self.input_stream = Some(in_s);
             self.output_stream = Some(out_s);
+        }
+        if let Some(mon_s) = monitor_stream {
+            let _ = mon_s.play();
+            self.monitor_stream = Some(mon_s);
         }
     }
 
@@ -548,6 +648,7 @@ impl AudioBackend for WasapiAudioEngine {
             0.0
         };
         self.push_ctrl(ControlMsg::SetDsp(config));
+        self.push_mon(MonitorMsg::SetDsp(config));
     }
 
     fn set_bypass_dsp(&mut self, bypass: bool) {
@@ -559,22 +660,25 @@ impl AudioBackend for WasapiAudioEngine {
                 0.0
             };
         self.push_ctrl(ControlMsg::SetBypass(bypass));
+        self.push_mon(MonitorMsg::SetBypass(bypass));
     }
 
     fn start_recording_5s(&mut self) {
+        self.push_mon(MonitorMsg::Stop);
         self.push_ctrl(ControlMsg::StartRecord);
     }
 
     fn stop_recorder(&mut self) {
         self.push_ctrl(ControlMsg::StopRecorder);
+        self.push_mon(MonitorMsg::Stop);
     }
 
     fn play_recorded_processed(&mut self) {
-        self.push_ctrl(ControlMsg::PlayProcessed);
+        self.push_mon(MonitorMsg::PlayRecorded { processed: true });
     }
 
     fn play_recorded_raw(&mut self) {
-        self.push_ctrl(ControlMsg::PlayRaw);
+        self.push_mon(MonitorMsg::PlayRecorded { processed: false });
     }
 
     fn play_developer_buffer(&mut self, samples_48k: Vec<f32>, processed: bool) {
@@ -587,7 +691,7 @@ impl AudioBackend for WasapiAudioEngine {
     }
 
     fn stop_developer_playback(&mut self) {
-        self.push_ctrl(ControlMsg::StopDevPlay);
+        self.push_mon(MonitorMsg::Stop);
     }
 
     fn snapshot(&self) -> AudioSnapshot {
@@ -600,11 +704,21 @@ impl AudioBackend for WasapiAudioEngine {
             post_gain_rms_dbfs: f32::from_bits(
                 self.telemetry.post_gain_rms_bits.load(Ordering::Relaxed),
             ),
+            post_gain_speaking_avg_dbfs: f32::from_bits(
+                self.telemetry
+                    .post_gain_speaking_avg_bits
+                    .load(Ordering::Relaxed),
+            ),
             output_peak_dbfs: f32::from_bits(
                 self.telemetry.output_peak_bits.load(Ordering::Relaxed),
             ),
             output_rms_dbfs: f32::from_bits(
                 self.telemetry.output_rms_bits.load(Ordering::Relaxed),
+            ),
+            output_speaking_avg_dbfs: f32::from_bits(
+                self.telemetry
+                    .output_speaking_avg_bits
+                    .load(Ordering::Relaxed),
             ),
             total_gain_reduction_db: f32::from_bits(
                 self.telemetry.total_gr_bits.load(Ordering::Relaxed),
@@ -625,28 +739,140 @@ fn device_name(dev: &cpal::Device) -> Option<String> {
     dev.description().ok().map(|d| d.name().to_string())
 }
 
-fn push_mono_f32(
-    data: &[f32],
+fn build_input_for_format(
+    dev: &cpal::Device,
+    fmt: SampleFormat,
+    cfg: StreamConfig,
     channels: usize,
-    prod: &mut ringbuf::HeapProd<f32>,
-    telem: &SharedTelemetry,
-) {
-    let ch = channels.max(1);
-    for frame in data.chunks(ch) {
-        let sum: f32 = frame.iter().sum();
-        if prod.try_push(sum / frame.len() as f32).is_err() {
-            telem.xrun_count.fetch_add(1, Ordering::Relaxed);
-            break;
-        }
+    mut prod: ringbuf::HeapProd<f32>,
+    telem: Arc<SharedTelemetry>,
+) -> Option<Stream> {
+    match fmt {
+        SampleFormat::F32 => dev
+            .build_input_stream(
+                cfg,
+                move |data: &[f32], _| {
+                    push_mono_samples(data, channels, &mut prod, &telem, |s| s);
+                },
+                |_| {},
+                None,
+            )
+            .ok(),
+        SampleFormat::I16 => dev
+            .build_input_stream(
+                cfg,
+                move |data: &[i16], _| {
+                    push_mono_samples(data, channels, &mut prod, &telem, |s| s.to_sample::<f32>());
+                },
+                |_| {},
+                None,
+            )
+            .ok(),
+        SampleFormat::I24 => dev
+            .build_input_stream(
+                cfg,
+                move |data: &[cpal::I24], _| {
+                    push_mono_samples(data, channels, &mut prod, &telem, |s| s.to_sample::<f32>());
+                },
+                |_| {},
+                None,
+            )
+            .ok(),
+        SampleFormat::I32 => dev
+            .build_input_stream(
+                cfg,
+                move |data: &[i32], _| {
+                    push_mono_samples(data, channels, &mut prod, &telem, |s| s.to_sample::<f32>());
+                },
+                |_| {},
+                None,
+            )
+            .ok(),
+        _ => None,
     }
 }
 
-fn write_mono_to_interleaved(data: &mut [f32], channels: usize, mono: &[f32]) {
+fn build_output_for_format<F>(
+    dev: &cpal::Device,
+    fmt: SampleFormat,
+    cfg: StreamConfig,
+    mut cb_f32: F,
+) -> Option<Stream>
+where
+    F: FnMut(&mut [f32]) + Send + 'static,
+{
+    match fmt {
+        SampleFormat::F32 => dev
+            .build_output_stream(cfg, move |data: &mut [f32], _| cb_f32(data), |_| {}, None)
+            .ok(),
+        SampleFormat::I16 => {
+            let mut scratch = vec![0.0_f32; 8192];
+            dev.build_output_stream(
+                cfg,
+                move |data: &mut [i16], _| {
+                    let n = data.len().min(scratch.len());
+                    cb_f32(&mut scratch[..n]);
+                    for (dst, &src) in data[..n].iter_mut().zip(scratch[..n].iter()) {
+                        *dst = i16::from_sample(src);
+                    }
+                },
+                |_| {},
+                None,
+            )
+            .ok()
+        }
+        SampleFormat::I24 => {
+            let mut scratch = vec![0.0_f32; 8192];
+            dev.build_output_stream(
+                cfg,
+                move |data: &mut [cpal::I24], _| {
+                    let n = data.len().min(scratch.len());
+                    cb_f32(&mut scratch[..n]);
+                    for (dst, &src) in data[..n].iter_mut().zip(scratch[..n].iter()) {
+                        *dst = cpal::I24::from_sample(src);
+                    }
+                },
+                |_| {},
+                None,
+            )
+            .ok()
+        }
+        SampleFormat::I32 => {
+            let mut scratch = vec![0.0_f32; 8192];
+            dev.build_output_stream(
+                cfg,
+                move |data: &mut [i32], _| {
+                    let n = data.len().min(scratch.len());
+                    cb_f32(&mut scratch[..n]);
+                    for (dst, &src) in data[..n].iter_mut().zip(scratch[..n].iter()) {
+                        *dst = i32::from_sample(src);
+                    }
+                },
+                |_| {},
+                None,
+            )
+            .ok()
+        }
+        _ => None,
+    }
+}
+
+fn push_mono_samples<T: SizedSample, F: Fn(T) -> f32>(
+    data: &[T],
+    channels: usize,
+    prod: &mut ringbuf::HeapProd<f32>,
+    telem: &SharedTelemetry,
+    to_f32: F,
+) {
     let ch = channels.max(1);
-    for (i, frame) in data.chunks_mut(ch).enumerate() {
-        let sample = mono.get(i).copied().unwrap_or(0.0);
-        for out in frame.iter_mut() {
-            *out = sample;
+    for frame in data.chunks(ch) {
+        let mut sum = 0.0_f32;
+        for &s in frame {
+            sum += to_f32(s);
+        }
+        if prod.try_push(sum / frame.len().max(1) as f32).is_err() {
+            telem.xrun_count.fetch_add(1, Ordering::Relaxed);
+            break;
         }
     }
 }

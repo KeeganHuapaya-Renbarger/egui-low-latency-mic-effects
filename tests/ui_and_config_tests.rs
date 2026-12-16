@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 use egui_kittest::kittest::Queryable;
 use egui_kittest::Harness;
 
-use egui_low_latency_mic_cleanup::app::{ActiveTab, MicCleanupApp};
+use egui_low_latency_mic_cleanup::app::{parse_slider_input, ActiveTab, MicCleanupApp};
 use egui_low_latency_mic_cleanup::audio::{
     AudioBackend, AudioDiagnostics, AudioSnapshot, RecorderState,
 };
@@ -19,6 +19,7 @@ struct MockAudioState {
     last_config: DspConfig,
     dev_playing: bool,
     dev_play_processed: bool,
+    selected_monitor: Option<String>,
 }
 
 struct MockAudioBackend {
@@ -38,10 +39,18 @@ impl AudioBackend for MockAudioBackend {
     }
 
     fn list_output_devices(&self) -> Vec<String> {
-        vec!["Hi-Fi Cable Input".to_string(), "CABLE Input".to_string()]
+        vec![
+            "Hi-Fi Cable Input".to_string(),
+            "CABLE Input".to_string(),
+            "Headphones (Realtek)".to_string(),
+        ]
     }
 
-    fn select_devices(&mut self, _input: Option<&str>, _output: Option<&str>) {}
+    fn select_devices(&mut self, _input: Option<&str>, _output: Option<&str>, monitor: Option<&str>) {
+        if let Ok(mut s) = self.state.lock() {
+            s.selected_monitor = monitor.map(str::to_string);
+        }
+    }
 
     fn update_dsp_config(&mut self, config: DspConfig) {
         if let Ok(mut s) = self.state.lock() {
@@ -102,8 +111,10 @@ impl AudioBackend for MockAudioBackend {
         AudioSnapshot {
             post_gain_peak_dbfs: -15.0,
             post_gain_rms_dbfs: -18.0,
+            post_gain_speaking_avg_dbfs: -17.5,
             output_peak_dbfs: -6.0,
             output_rms_dbfs: -9.0,
+            output_speaking_avg_dbfs: -8.5,
             total_gain_reduction_db: 2.5,
             recorder_state: s.recorder_state,
             recorder_progress: 0.4,
@@ -212,8 +223,8 @@ fn test_egui_headless_tabs_rnnoise_latency_developer_noise_and_recorder() {
     assert!(!harness.state().config.active.dsp.denoise.enabled);
     harness.get_by_label("10.7 ms");
 
-    // 3. Bottom Mic Check bar: Record (5s) -> Stop, Play Processed, Play Raw
-    harness.get_by_label("Record (5s)").click();
+    // 3. Bottom Mic Check bar: Record Sample (5s) -> Stop, Play Processed Sample, Play Original Sample
+    harness.get_by_label("Record Sample (5s)").click();
     harness.run();
     assert_eq!(
         mock_state.lock().unwrap().recorder_state,
@@ -226,14 +237,14 @@ fn test_egui_headless_tabs_rnnoise_latency_developer_noise_and_recorder() {
         RecorderState::Idle
     );
 
-    harness.get_by_label("Play Processed").click();
+    harness.get_by_label("Play Processed Sample").click();
     harness.run();
     assert_eq!(
         mock_state.lock().unwrap().recorder_state,
         RecorderState::PlayingProcessed
     );
 
-    harness.get_by_label("Play Raw").click();
+    harness.get_by_label("Play Original Sample").click();
     harness.run();
     assert_eq!(
         mock_state.lock().unwrap().recorder_state,
@@ -256,4 +267,29 @@ fn test_egui_headless_tabs_rnnoise_latency_developer_noise_and_recorder() {
     assert!(noise.traffic_rumble);
     assert!(noise.hum_hiss);
     assert!(noise.loud_spike);
+}
+
+#[test]
+fn test_clickable_numeric_input_parsing_and_clamping() {
+    assert_eq!(parse_slider_input("8", -12.0, 40.0), Some(8.0));
+    assert_eq!(parse_slider_input("8.0", -12.0, 40.0), Some(8.0));
+    assert_eq!(parse_slider_input(" 99.5 ", -12.0, 40.0), Some(40.0));
+    assert_eq!(parse_slider_input("-100", -12.0, 40.0), Some(-12.0));
+    assert_eq!(parse_slider_input("", -12.0, 40.0), None);
+    assert_eq!(parse_slider_input("abc", -12.0, 40.0), None);
+}
+
+#[test]
+fn test_i18n_no_english_fallback_on_non_english_gain_hint() {
+    let en = strings_for(Language::English);
+    for &lang in &Language::ALL {
+        if lang != Language::English {
+            let s = strings_for(lang);
+            assert_ne!(
+                s.gain_hint, en.gain_hint,
+                "Language {:?} still falls back to English gain_hint",
+                lang
+            );
+        }
+    }
 }

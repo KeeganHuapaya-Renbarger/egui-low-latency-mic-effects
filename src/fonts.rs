@@ -107,6 +107,17 @@ impl FontManager {
         self.cjk_dropdown_loaded = true;
     }
 
+    /// Release unused secondary CJK font data when minimizing to tray to reduce RAM.
+    pub fn trim_unused(&mut self, ctx: &egui::Context, keep: FontGroup) {
+        if !self.cjk_dropdown_loaded && self.loaded.len() <= 1 {
+            return;
+        }
+        self.loaded.clear();
+        self.cjk_dropdown_loaded = false;
+        self.defs = FontDefinitions::default();
+        self.ensure_font_group(ctx, keep);
+    }
+
     fn load_group_into_defs(&mut self, group: FontGroup) -> bool {
         for path_str in group.candidate_paths() {
             let path = Path::new(path_str);
