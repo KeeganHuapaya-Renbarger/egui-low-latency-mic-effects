@@ -628,6 +628,8 @@ impl MicCleanupApp {
     /// Render the full application UI into `ui` (shared by `eframe::App` and `egui_kittest`).
     pub fn render_ui(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
+        self.fonts
+            .ensure_font_group(&ctx, self.config.active.language.font_group());
         self.handle_tray_events(&ctx);
 
         let snap = self.audio.snapshot();

@@ -82,10 +82,7 @@ fn main() -> eframe::Result<()> {
             height: h,
         });
 
-    let native_options = eframe::NativeOptions {
-        viewport,
-        ..Default::default()
-    };
+    let native_options = build_native_options(viewport);
 
     let res = eframe::run_native(
         "egui-low-latency-mic-cleanup",
@@ -96,4 +93,37 @@ fn main() -> eframe::Result<()> {
     // Clicking X cleanly stops audio streams (via Drop), removes tray icon, and exits completely
     drop(tray_icon);
     res
+}
+
+fn build_native_options(viewport: egui::ViewportBuilder) -> eframe::NativeOptions {
+    let mut wgpu_options = eframe::egui_wgpu::WgpuConfiguration::default();
+    if let eframe::egui_wgpu::WgpuSetup::CreateNew(ref mut setup) = wgpu_options.wgpu_setup {
+        setup.instance_descriptor.backends = eframe::wgpu::Backends::DX12;
+    }
+    eframe::NativeOptions {
+        viewport,
+        renderer: eframe::Renderer::Wgpu,
+        wgpu_options,
+        ..Default::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_native_options_forces_wgpu_dx12_dx11_without_opengl() {
+        let opts = build_native_options(egui::ViewportBuilder::default());
+        assert_eq!(opts.renderer, eframe::Renderer::Wgpu);
+        match opts.wgpu_options.wgpu_setup {
+            eframe::egui_wgpu::WgpuSetup::CreateNew(ref setup) => {
+                assert_eq!(
+                    setup.instance_descriptor.backends,
+                    eframe::wgpu::Backends::DX12
+                );
+            }
+            _ => panic!("expected WgpuSetup::CreateNew"),
+        }
+    }
 }

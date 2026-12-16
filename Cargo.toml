@@ -7,7 +7,7 @@ description = "Low-latency zero-allocation 5-stage real-time microphone cleanup 
 
 [dependencies]
 cpal = "0.18.2"
-eframe = "0.38.1"
+eframe = { version = "0.38.1", default-features = false, features = ["wgpu", "accesskit", "clipboard"] }
 hound = "3.5.1"
 nnnoiseless = "0.5.2"
 ringbuf = "0.6.0"
