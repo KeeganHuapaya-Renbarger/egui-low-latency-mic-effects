@@ -41,15 +41,6 @@ pub fn generate_icon_rgba(size: u32) -> Vec<u8> {
                 r = lerp(r, cr, cap_cov);
                 g = lerp(g, cg, cap_cov);
                 b = lerp(b, cb, cap_cov);
-
-                // Clean #38BDF8 accent ring around capsule mid-band
-                let d_ring = (v + 0.05).abs() - 0.032;
-                let ring_cov = smoothstep(aa, -aa, d_ring) * cap_cov;
-                if ring_cov > 0.0 {
-                    r = lerp(r, 56.0, ring_cov);
-                    g = lerp(g, 189.0, ring_cov);
-                    b = lerp(b, 248.0, ring_cov);
-                }
             }
 
             // Minimalist U-yoke cradle & stem (#94A3B8)

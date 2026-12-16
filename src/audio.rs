@@ -11,6 +11,13 @@ use ringbuf::HeapRb;
 use crate::dsp::resampler::WindowedSincResampler;
 use crate::dsp::{DspConfig, DspPipeline, INTERNAL_SAMPLE_RATE};
 
+/// Drop oldest excess samples from an SPSC consumer so standing backlog never exceeds `max_samples`.
+pub fn cap_ring_buffer_latency(cons: &mut impl Consumer<Item = f32>, max_samples: usize) {
+    while cons.occupied_len() > max_samples {
+        let _ = cons.try_pop();
+    }
+}
+
 const FIVE_SEC_SAMPLES: usize = INTERNAL_SAMPLE_RATE as usize * 5;
 const RING_CAP: usize = 32_768;
 
@@ -432,6 +439,8 @@ impl AudioBackend for WasapiAudioEngine {
             }
 
             let frames_needed = out_buf.len() / out_channels.max(1);
+            let max_backlog_in = ((in_rate as usize) / 40).max(frames_needed * 2); // ~25 ms cap
+            cap_ring_buffer_latency(&mut audio_cons, max_backlog_in);
             let expected_in = ((frames_needed as f64 * in_rate as f64 / out_rate as f64).ceil()
                 as usize)
                 .min(in_scratch.len());
@@ -669,6 +678,8 @@ impl AudioBackend for WasapiAudioEngine {
                             }
                         }
                     } else if mon_live_enabled {
+                        let max_backlog_mon = ((m_rate as usize) / 40).max(out_cap * 2); // ~25 ms cap
+                        cap_ring_buffer_latency(&mut mon_live_cons, max_backlog_mon);
                         let avail = mon_live_cons.occupied_len().min(out_cap);
                         for s in mon_scratch[..avail].iter_mut() {
                             *s = mon_live_cons.try_pop().unwrap_or(0.0);

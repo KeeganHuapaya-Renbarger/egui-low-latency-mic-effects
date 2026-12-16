@@ -126,7 +126,7 @@ pub struct Strings {
     pub output_cable: &'static str,
     pub monitor_output: &'static str,
     pub live_monitor: &'static str,
-    pub smooth_meters: &'static str,
+    pub start_with_windows: &'static str,
     pub monitor_muted_duplicate: &'static str,
     pub language: &'static str,
     pub save_settings: &'static str,
@@ -161,7 +161,6 @@ pub struct Strings {
     pub dev_noise_mixer: &'static str,
     pub dev_noise_volume: &'static str,
     pub dev_diagnostics: &'static str,
-    pub dev_bypass_dsp: &'static str,
     pub dev_play_processed: &'static str,
     pub dev_play_original: &'static str,
     pub dev_stop_test: &'static str,
@@ -180,7 +179,7 @@ const EN: Strings = Strings {
     output_cable: "Virtual Output",
     monitor_output: "Monitor (Output Check)",
     live_monitor: "Live Monitor",
-    smooth_meters: "Smooth Meters",
+    start_with_windows: "Start with Windows (Tray)",
     monitor_muted_duplicate: "Monitor Muted: Same as Virtual Output",
     language: "Language",
     save_settings: "Save Settings",
@@ -215,7 +214,6 @@ const EN: Strings = Strings {
     dev_noise_mixer: "Synthetic Noise Mixer",
     dev_noise_volume: "Noise Volume",
     dev_diagnostics: "Diagnostics",
-    dev_bypass_dsp: "Bypass DSP",
     dev_play_processed: "Play Processed Test Audio",
     dev_play_original: "Play Original Test Audio",
     dev_stop_test: "Stop Test Audio",
@@ -236,7 +234,7 @@ macro_rules! lang_pack {
         $gain:expr, $gain_h:expr, $nr:expr, $nr_h:expr, $ai:expr, $ai_h:expr,
         $comp:expr, $comp_h:expr, $lim:expr, $lim_h:expr,
         $rec:expr, $stop:expr, $p_proc:expr, $p_orig:expr,
-        $d_wav:expr, $d_mix:expr, $d_nvol:expr, $d_diag:expr, $d_byp:expr, $d_pp:expr, $d_po:expr, $d_st:expr,
+        $d_wav:expr, $d_mix:expr, $d_nvol:expr, $d_diag:expr, $d_pp:expr, $d_po:expr, $d_st:expr,
         $di_in:expr, $di_out:expr, $di_fr:expr, $di_dsp:expr, $di_tot:expr, $di_ok:expr
     ) => {
         Strings {
@@ -246,7 +244,7 @@ macro_rules! lang_pack {
             output_cable: $out_cable,
             monitor_output: $mon_out,
             live_monitor: $live_mon,
-            smooth_meters: $sm_m,
+            start_with_windows: $sm_m,
             monitor_muted_duplicate: $m_dup,
             language: $lang,
             save_settings: $save,
@@ -281,7 +279,6 @@ macro_rules! lang_pack {
             dev_noise_mixer: $d_mix,
             dev_noise_volume: $d_nvol,
             dev_diagnostics: $d_diag,
-            dev_bypass_dsp: $d_byp,
             dev_play_processed: $d_pp,
             dev_play_original: $d_po,
             dev_stop_test: $d_st,
@@ -300,7 +297,7 @@ pub fn strings_for(lang: Language) -> Strings {
     match lang {
         Language::English => EN,
         Language::German => lang_pack!(
-            "Einfach", "Entwickler", "Eingangsmikrofon", "Virtueller Ausgang", "Monitor (Ausgangsprüfung)", "Live-Monitor", "Pegel glätten", "Monitor stumm: wie Virtueller Ausgang", "Sprache",
+            "Einfach", "Entwickler", "Eingangsmikrofon", "Virtueller Ausgang", "Monitor (Ausgangsprüfung)", "Live-Monitor", "Mit Windows starten (Tray)", "Monitor stumm: wie Virtueller Ausgang", "Sprache",
             "Speichern", "Zurücksetzen", "Standard", "In Tray minimieren", "Ungespeichert",
             "Mikrofonpegel (nach Gain)", "Verarbeiteter Ausgang",
             "Idealer Sprachbereich (-24 bis -12 dBFS)", "Idealer Ausgangsbereich (-12 bis -3 dBFS)",
@@ -312,12 +309,12 @@ pub fn strings_for(lang: Language) -> Strings {
             "Kompression", "Gleicht leise und laute Sprache aus (2.0:1 sanft • 3.0:1 natürlich).",
             "Soft-Knee & Peak-Cap", "Begrenzt laute Spitzen weich ohne Übersteuerung.",
             "Probe aufnehmen (5s)", "Stopp", "Bearbeitete Probe abspielen", "Originalprobe abspielen",
-            "WAV-Testbank", "Synthetischer Rauschmixer", "Rauschpegel", "Diagnose", "DSP umgehen",
+            "WAV-Testbank", "Synthetischer Rauschmixer", "Rauschpegel", "Diagnose",
             "Bearbeitetes Testaudio", "Originales Testaudio", "Testaudio stoppen",
             "Eingang", "Ausgang", "Frames", "DSP-Latenz", "Gesamtlatenz", "Audiostream: Stabil"
         ),
         Language::French => lang_pack!(
-            "Simple", "Développeur", "Micro d'entrée", "Sortie virtuelle", "Moniteur (Test de sortie)", "Écoute en direct", "Lissage des vumètres", "Moniteur coupé : identique à Sortie virtuelle", "Langue",
+            "Simple", "Développeur", "Micro d'entrée", "Sortie virtuelle", "Moniteur (Test de sortie)", "Écoute en direct", "Lancer avec Windows (Barre)", "Moniteur coupé : identique à Sortie virtuelle", "Langue",
             "Enregistrer", "Rétablir", "Par défaut", "Réduire dans la barre", "Non enregistré",
             "Niveau micro (post-gain)", "Sortie finale traitée",
             "Zone vocale idéale (-24 à -12 dBFS)", "Zone de sortie idéale (-12 à -3 dBFS)",
@@ -329,12 +326,12 @@ pub fn strings_for(lang: Language) -> Strings {
             "Compression", "Équilibre voix faible et forte (2.0:1 doux • 3.0:1 naturel).",
             "Soft Knee & Plafond", "Adoucit les pics soudains sans écrêtage.",
             "Enregistrer (5s)", "Arrêter", "Lire l'échantillon traité", "Lire l'échantillon original",
-            "Banc de test WAV", "Mixeur de bruit synthétique", "Volume du bruit", "Diagnostics", "Contourner DSP",
+            "Banc de test WAV", "Mixeur de bruit synthétique", "Volume du bruit", "Diagnostics",
             "Lire audio test traité", "Lire audio test original", "Arrêter audio test",
             "Entrée", "Sortie", "trames", "Latence DSP", "Latence totale", "Flux audio : Sain"
         ),
         Language::Dutch => lang_pack!(
-            "Eenvoudig", "Ontwikkelaar", "Invoermicrofoon", "Virtuele uitvoer", "Monitor (Uitvoercontrole)", "Live-monitor", "Vloeiende meters", "Monitor gedempt: gelijk aan Virtuele uitvoer", "Taal",
+            "Eenvoudig", "Ontwikkelaar", "Invoermicrofoon", "Virtuele uitvoer", "Monitor (Uitvoercontrole)", "Live-monitor", "Starten met Windows (Systeemvak)", "Monitor gedempt: gelijk aan Virtuele uitvoer", "Taal",
             "Opslaan", "Herstellen", "Standaard", "Naar systeemvak", "Niet opgeslagen",
             "Microfoonniveau (na gain)", "Verwerkte uitgang",
             "Ideale spraakzone (-24 tot -12 dBFS)", "Ideale uitgangszone (-12 tot -3 dBFS)",
@@ -346,12 +343,12 @@ pub fn strings_for(lang: Language) -> Strings {
             "Compressie", "Egaliseert zachte en luide spraak (2.0:1 mild • 3.0:1 natuurlijk).",
             "Soft Knee & Piekgrens", "Rondt harde pieken soepel af zonder clippen.",
             "Opnemen (5s)", "Stop", "Bewerkte opname afspelen", "Originele opname afspelen",
-            "WAV-testbank", "Synthetische ruismixer", "Ruisvolume", "Diagnostiek", "DSP omzeilen",
+            "WAV-testbank", "Synthetische ruismixer", "Ruisvolume", "Diagnostiek",
             "Bewerkte testaudio", "Originele testaudio", "Testaudio stoppen",
             "Invoer", "Uitvoer", "frames", "DSP-latentie", "Totale latentie", "Audiostream: Gezond"
         ),
         Language::Catalan => lang_pack!(
-            "Simple", "Desenvolupador", "Micròfon d'entrada", "Sortida virtual", "Monitor (Comprovació)", "Monitor en directe", "Mesuradors suaus", "Monitor silenciat: igual que Sortida virtual", "Idioma",
+            "Simple", "Desenvolupador", "Micròfon d'entrada", "Sortida virtual", "Monitor (Comprovació)", "Monitor en directe", "Inicia amb Windows (Safata)", "Monitor silenciat: igual que Sortida virtual", "Idioma",
             "Desa", "Reverteix", "Per defecte", "Minimitza a la safata", "Sense desar",
             "Nivell d'entrada (post-guany)", "Sortida final processada",
             "Zona ideal de veu (-24 a -12 dBFS)", "Zona ideal de sortida (-12 a -3 dBFS)",
@@ -363,12 +360,12 @@ pub fn strings_for(lang: Language) -> Strings {
             "Compressió", "Anivella la veu suau i forta (2.0:1 suau • 3.0:1 natural).",
             "Soft Knee i Límit", "Suavitza pics sobtats perquè mai distorsioni.",
             "Gravar mostra (5s)", "Atura", "Reproduir processat", "Reproduir original",
-            "Banc de proves WAV", "Mesclador de soroll sintètic", "Volum de soroll", "Diagnòstic", "Ometre DSP",
+            "Banc de proves WAV", "Mesclador de soroll sintètic", "Volum de soroll", "Diagnòstic",
             "Reproduir test processat", "Reproduir test original", "Aturar test",
             "Entrada", "Sortida", "fotogrames", "Latència DSP", "Latència total", "Flux d'àudio: Correcte"
         ),
         Language::Spanish => lang_pack!(
-            "Simple", "Desarrollador", "Micrófono", "Salida virtual", "Monitor (Prueba de salida)", "Monitor en vivo", "Medidores suaves", "Monitor silenciado: igual que Salida virtual", "Idioma",
+            "Simple", "Desarrollador", "Micrófono", "Salida virtual", "Monitor (Prueba de salida)", "Monitor en vivo", "Iniciar con Windows (Bandeja)", "Monitor silenciado: igual que Salida virtual", "Idioma",
             "Guardar", "Revertir", "Predeterminado", "Minimizar a bandeja", "Sin guardar",
             "Nivel de entrada (post-ganancia)", "Salida final procesada",
             "Zona ideal de voz (-24 a -12 dBFS)", "Zona ideal de salida (-12 a -3 dBFS)",
@@ -380,12 +377,12 @@ pub fn strings_for(lang: Language) -> Strings {
             "Compresión", "Equilibra voz suave y fuerte (2.0:1 suave • 3.0:1 natural).",
             "Soft Knee y Límite", "Suaviza picos repentinos para evitar saturación.",
             "Grabar muestra (5s)", "Detener", "Reproducir procesado", "Reproducir original",
-            "Banco de pruebas WAV", "Mezclador de ruido sintético", "Volumen de ruido", "Diagnóstico", "Omitir DSP",
+            "Banco de pruebas WAV", "Mezclador de ruido sintético", "Volumen de ruido", "Diagnóstico",
             "Reproducir prueba procesada", "Reproducir prueba original", "Detener prueba",
             "Entrada", "Salida", "muestras", "Latencia DSP", "Latencia total", "Flujo de audio: Saludable"
         ),
         Language::Italian => lang_pack!(
-            "Semplice", "Sviluppatore", "Microfono", "Uscita virtuale", "Monitor (Controllo uscita)", "Monitor dal vivo", "Indicatori fluidi", "Monitor muto: uguale a Uscita virtuale", "Lingua",
+            "Semplice", "Sviluppatore", "Microfono", "Uscita virtuale", "Monitor (Controllo uscita)", "Monitor dal vivo", "Avvia con Windows (Barra)", "Monitor muto: uguale a Uscita virtuale", "Lingua",
             "Salva", "Ripristina", "Predefiniti", "Riduci a icona", "Non salvato",
             "Livello ingresso (post-gain)", "Uscita finale elaborata",
             "Zona voce ideale (-24 a -12 dBFS)", "Zona uscita ideale (-12 a -3 dBFS)",
@@ -397,12 +394,12 @@ pub fn strings_for(lang: Language) -> Strings {
             "Compressione", "Uniforma voce bassa e alta (2.0:1 leggera • 3.0:1 naturale).",
             "Soft Knee e Tetto", "Attenua dolcemente i picchi improvvisi senza clipping.",
             "Registra campione (5s)", "Ferma", "Riproduci elaborato", "Riproduci originale",
-            "Banco di test WAV", "Mixer rumore sintetico", "Volume rumore", "Diagnostica", "Escludi DSP",
+            "Banco di test WAV", "Mixer rumore sintetico", "Volume rumore", "Diagnostica",
             "Riproduci test elaborato", "Riproduci test originale", "Ferma test",
             "Ingresso", "Uscita", "frame", "Latenza DSP", "Latenza totale", "Flusso audio: Integro"
         ),
         Language::Portuguese => lang_pack!(
-            "Simples", "Desenvolvedor", "Microfone", "Saída virtual", "Monitor (Teste de saída)", "Monitor ao vivo", "Medidores suaves", "Monitor mudo: igual à Saída virtual", "Idioma",
+            "Simples", "Desenvolvedor", "Microfone", "Saída virtual", "Monitor (Teste de saída)", "Monitor ao vivo", "Iniciar com Windows (Bandeja)", "Monitor mudo: igual à Saída virtual", "Idioma",
             "Salvar", "Reverter", "Padrão", "Minimizar para bandeja", "Não salvo",
             "Nível de entrada (pós-ganho)", "Saída final processada",
             "Zona ideal de voz (-24 a -12 dBFS)", "Zona ideal de saída (-12 a -3 dBFS)",
@@ -414,12 +411,12 @@ pub fn strings_for(lang: Language) -> Strings {
             "Compressão", "Equilibra fala baixa e alta (2.0:1 suave • 3.0:1 natural).",
             "Soft Knee e Teto", "Arredonda picos altos suavemente sem clipar.",
             "Gravar amostra (5s)", "Parar", "Ouvir amostra processada", "Ouvir amostra original",
-            "Bancada de teste WAV", "Mixer de ruído sintético", "Volume do ruído", "Diagnóstico", "Ignorar DSP",
+            "Bancada de teste WAV", "Mixer de ruído sintético", "Volume do ruído", "Diagnóstico",
             "Ouvir teste processado", "Ouvir teste original", "Parar teste",
             "Entrada", "Saída", "quadros", "Latência DSP", "Latência total", "Fluxo de áudio: Saudável"
         ),
         Language::Polish => lang_pack!(
-            "Prosty", "Deweloper", "Mikrofon", "Wyjście wirtualne", "Monitor (Odsłuch testowy)", "Odsłuch na żywo", "Płynne mierniki", "Monitor wyciszony: taki sam jak Wyjście wirtualne", "Język",
+            "Prosty", "Deweloper", "Mikrofon", "Wyjście wirtualne", "Monitor (Odsłuch testowy)", "Odsłuch na żywo", "Uruchom z Windows (Zasobnik)", "Monitor wyciszony: taki sam jak Wyjście wirtualne", "Język",
             "Zapisz", "Przywróć", "Domyślne", "Do zasobnika", "Niezapisane",
             "Poziom wejścia (po wzmocnieniu)", "Wyjście końcowe",
             "Idealna strefa mowy (-24 do -12 dBFS)", "Idealna strefa wyjścia (-12 do -3 dBFS)",
@@ -431,12 +428,12 @@ pub fn strings_for(lang: Language) -> Strings {
             "Kompresja", "Wyrównuje cichą i głośną mowę (2.0:1 lekka • 3.0:1 naturalna).",
             "Soft Knee i Limit", "Łagodnie ogranicza nagłe skoki głośności bez przesteru.",
             "Nagraj próbkę (5s)", "Stop", "Odtwórz przetworzoną", "Odtwórz oryginalną",
-            "Stół testowy WAV", "Mikser szumu syntetycznego", "Poziom szumu", "Diagnostyka", "Omiń DSP",
+            "Stół testowy WAV", "Mikser szumu syntetycznego", "Poziom szumu", "Diagnostyka",
             "Odtwórz test przetworzony", "Odtwórz test oryginalny", "Zatrzymaj test",
             "Wejście", "Wyjście", "klatek", "Opóźnienie DSP", "Łączne opóźnienie", "Strumień audio: Zdrowy"
         ),
         Language::Russian => lang_pack!(
-            "Простой", "Разработчик", "Микрофон", "Виртуальный выход", "Монитор (Проверка)", "Живой монитор", "Плавные шкалы", "Монитор заглушён: совпадает с виртуальным выходом", "Язык",
+            "Простой", "Разработчик", "Микрофон", "Виртуальный выход", "Монитор (Проверка)", "Живой монитор", "Запуск с Windows (Трей)", "Монитор заглушён: совпадает с виртуальным выходом", "Язык",
             "Сохранить", "Отменить", "Сброс", "В трей", "Не сохранено",
             "Уровень входа (после усиления)", "Итоговый выход",
             "Идеальная зона речи (-24…-12 dBFS)", "Идеальная зона выхода (-12…-3 dBFS)",
@@ -448,12 +445,12 @@ pub fn strings_for(lang: Language) -> Strings {
             "Компрессия", "Выравнивает тихую и громкую речь (2.0:1 мягко • 3.0:1 естественно).",
             "Soft Knee и Потолок", "Мягко сглаживает громкие всплески без клиппинга.",
             "Запись (5с)", "Стоп", "Воспроизвести обработанный", "Воспроизвести оригинал",
-            "Тест-стенд WAV", "Синтетический микшер шума", "Громкость шума", "Диагностика", "Обход DSP",
+            "Тест-стенд WAV", "Синтетический микшер шума", "Громкость шума", "Диагностика",
             "Тест: обработанный", "Тест: оригинал", "Остановить тест",
             "Вход", "Выход", "сэмплов", "Задержка DSP", "Общая задержка", "Аудиопоток: В норме"
         ),
         Language::Ukrainian => lang_pack!(
-            "Простий", "Розробник", "Мікрофон", "Віртуальний вихід", "Монітор (Перевірка)", "Живий монітор", "Плавні шкали", "Монітор вимкнено: збігається з віртуальним виходом", "Мова",
+            "Простий", "Розробник", "Мікрофон", "Віртуальний вихід", "Монітор (Перевірка)", "Живий монітор", "Запуск з Windows (Трей)", "Монітор вимкнено: збігається з віртуальним виходом", "Мова",
             "Зберегти", "Скасувати", "За замовчуванням", "У трей", "Не збережено",
             "Рівень входу (після підсилення)", "Кінцевий вихід",
             "Ідеальна зона мови (-24…-12 dBFS)", "Ідеальна зона виходу (-12…-3 dBFS)",
@@ -465,12 +462,12 @@ pub fn strings_for(lang: Language) -> Strings {
             "Компресія", "Вирівнює тиху і гучну мову (2.0:1 м'яко • 3.0:1 природно).",
             "Soft Knee і Обмеження", "Плавно згладжує гучні сплески без кліпінгу.",
             "Запис зразка (5с)", "Стоп", "Відтворити оброблений", "Відтворити оригінал",
-            "Тест-стенд WAV", "Синтетичний мікшер шуму", "Гучність шуму", "Діагностика", "Обійти DSP",
+            "Тест-стенд WAV", "Синтетичний мікшер шуму", "Гучність шуму", "Діагностика",
             "Тест: оброблений", "Тест: оригінал", "Зупинити тест",
-            "Вхід", "Вихід", "кадрів", "Затримка DSP", "Загальна задержка", "Аудіопотік: Стабільний"
+            "Вхід", "Вихід", "кадрів", "Затримка DSP", "Загальна затримка", "Аудіопотік: Стабільний"
         ),
         Language::Belarusian => lang_pack!(
-            "Просты", "Распрацоўшчык", "Мікрафон", "Віртуальны выхад", "Манітор (Праверка)", "Жывы манітор", "Плыўныя шкалы", "Манітор адключаны: супадае з віртуальным выхадам", "Мова",
+            "Просты", "Распрацоўшчык", "Мікрафон", "Віртуальны выхад", "Манітор (Праверка)", "Жывы манітор", "Запуск з Windows (Трэй)", "Манітор адключаны: супадае з віртуальным выхадам", "Мова",
             "Захаваць", "Аднавіць", "Па змаўчанні", "У трэй", "Не захавана",
             "Узровень уваходу (пасля ўзмацнення)", "Выніковы выхад",
             "Ідэальная зона маўлення (-24…-12 dBFS)", "Ідэальная зона выхаду (-12…-3 dBFS)",
@@ -482,12 +479,12 @@ pub fn strings_for(lang: Language) -> Strings {
             "Кампрэсія", "Выраўноўвае ціхую і гучную гаворку (2.0:1 мякка • 3.0:1 натуральна).",
             "Soft Knee і Столь", "Плаўна згладжвае гучныя воплескі без кліпінгу.",
             "Запіс (5с)", "Стоп", "Прайграць апрацаваны", "Прайграць арыгінал",
-            "Тэст-стэнд WAV", "Сінтэтычны мікшар шуму", "Гучнасць шуму", "Дыягностыка", "Абыйсці DSP",
+            "Тэст-стэнд WAV", "Сінтэтычны мікшар шуму", "Гучнасць шуму", "Дыягностыка",
             "Тэст: апрацаваны", "Тэст: арыгінал", "Спыніць тэст",
             "Уваход", "Выхад", "кадраў", "Затрымка DSP", "Агульная затрымка", "Аўдыяпаток: У норме"
         ),
         Language::Czech => lang_pack!(
-            "Jednoduchý", "Vývojář", "Mikrofon", "Virtuální výstup", "Monitor (Kontrola)", "Živý odposlech", "Plynulé měřiče", "Monitor ztlumen: stejný jako Virtuální výstup", "Jazyk",
+            "Jednoduchý", "Vývojář", "Mikrofon", "Virtuální výstup", "Monitor (Kontrola)", "Živý odposlech", "Spustit s Windows (Lišta)", "Monitor ztlumen: stejný jako Virtuální výstup", "Jazyk",
             "Uložit", "Vrátit", "Výchozí", "Do lišty", "Neuloženo",
             "Vstupní úroveň (po zesílení)", "Zpracovaný výstup",
             "Ideální zóna řeči (-24 až -12 dBFS)", "Ideální výstupní zóna (-12 až -3 dBFS)",
@@ -499,12 +496,12 @@ pub fn strings_for(lang: Language) -> Strings {
             "Komprese", "Vyrovnává tichou a hlasitou řeč (2.0:1 jemně • 3.0:1 přirozeně).",
             "Soft Knee a Limit", "Plynule omezuje hlasité špičky bez zkreslení.",
             "Nahrát vzorek (5s)", "Stop", "Přehrát zpracovaný", "Přehrát originál",
-            "WAV testovací panel", "Mixér syntetického šumu", "Hlasitost šumu", "Diagnostika", "Obejít DSP",
+            "WAV testovací panel", "Mixér syntetického šumu", "Hlasitost šumu", "Diagnostika",
             "Přehrát zpracovaný test", "Přehrát původní test", "Zastavit test",
             "Vstup", "Výstup", "snímků", "Latence DSP", "Celková latence", "Zvukový tok: Zdravý"
         ),
         Language::Hungarian => lang_pack!(
-            "Egyszerű", "Fejlesztő", "Mikrofon", "Virtuális kimenet", "Monitor (Ellenőrzés)", "Élő monitor", "Simított mérők", "Monitor némítva: azonos a Virtuális kimenettel", "Nyelv",
+            "Egyszerű", "Fejlesztő", "Mikrofon", "Virtuális kimenet", "Monitor (Ellenőrzés)", "Élő monitor", "Indítás Windows-szal (Tálca)", "Monitor némítva: azonos a Virtuális kimenettel", "Nyelv",
             "Mentés", "Visszaállítás", "Alapértelmezett", "Tálcára", "Nincs mentve",
             "Bemeneti szint (erősítés után)", "Feldolgozott kimenet",
             "Ideális beszédzóna (-24 és -12 dBFS között)", "Ideális kimeneti zóna (-12 és -3 dBFS között)",
@@ -516,12 +513,12 @@ pub fn strings_for(lang: Language) -> Strings {
             "Kompresszió", "Kiegyenlíti a halk és hangos beszédet (2.0:1 finom • 3.0:1 természetes).",
             "Soft Knee és Korlát", "Finoman lekerekíti a hangos csúcsokat torzítás nélkül.",
             "Minta felvétele (5s)", "Leállítás", "Feldolgozott lejátszása", "Eredeti lejátszása",
-            "WAV tesztpad", "Szintetikus zajkeverő", "Zaj hangerő", "Diagnosztika", "DSP megkerülése",
+            "WAV tesztpad", "Szintetikus zajkeverő", "Zaj hangerő", "Diagnosztika",
             "Feldolgozott teszt", "Eredeti teszt", "Teszt leállítása",
             "Bemenet", "Kimenet", "képkocka", "DSP késleltetés", "Teljes késleltetés", "Hangfolyam: Megfelelő"
         ),
         Language::Romanian => lang_pack!(
-            "Simplu", "Dezvoltator", "Microfon", "Ieșire virtuală", "Monitor (Verificare)", "Monitor live", "Contoare fluide", "Monitor oprit: identic cu Ieșirea virtuală", "Limbă",
+            "Simplu", "Dezvoltator", "Microfon", "Ieșire virtuală", "Monitor (Verificare)", "Monitor live", "Pornire cu Windows (Bară)", "Monitor oprit: identic cu Ieșirea virtuală", "Limbă",
             "Salvează", "Anulează", "Implicit", "În bară", "Nesalvat",
             "Nivel intrare (după amplificare)", "Ieșire finală procesată",
             "Zonă ideală voce (-24 la -12 dBFS)", "Zonă ideală ieșire (-12 la -3 dBFS)",
@@ -533,12 +530,12 @@ pub fn strings_for(lang: Language) -> Strings {
             "Compresie", "Egalizează vorbirea încet și tare (2.0:1 ușor • 3.0:1 natural).",
             "Soft Knee și Plafon", "Rotunjește vârfurile bruște fără distorsiuni.",
             "Înregistrare (5s)", "Oprește", "Redare procesat", "Redare original",
-            "Banc de test WAV", "Mixer zgomot sintetic", "Volum zgomot", "Diagnostic", "Ocolire DSP",
+            "Banc de test WAV", "Mixer zgomot sintetic", "Volum zgomot", "Diagnostic",
             "Redare test procesat", "Redare test original", "Oprire test",
             "Intrare", "Ieșire", "cadre", "Latență DSP", "Latență totală", "Flux audio: Sănătos"
         ),
         Language::Turkish => lang_pack!(
-            "Basit", "Geliştirici", "Mikrofon", "Sanal Çıkış", "Monitör (Çıkış Kontrolü)", "Canlı Monitör", "Yumuşak Göstergeler", "Monitör Sessiz: Sanal Çıkış ile aynı", "Dil",
+            "Basit", "Geliştirici", "Mikrofon", "Sanal Çıkış", "Monitör (Çıkış Kontrolü)", "Canlı Monitör", "Windows ile Başlat (Tepsi)", "Monitör Sessiz: Sanal Çıkış ile aynı", "Dil",
             "Kaydet", "Geri Al", "Varsayılan", "Tepsiye Küçült", "Kaydedilmedi",
             "Mikrofon Giriş Seviyesi", "İşlenmiş Son Çıkış",
             "İdeal Konuşma Alanı (-24 ile -12 dBFS)", "İdeal Çıkış Alanı (-12 ile -3 dBFS)",
@@ -550,12 +547,12 @@ pub fn strings_for(lang: Language) -> Strings {
             "Sıkıştırma", "Alçak ve yüksek sesi dengeler (2.0:1 hafif • 3.0:1 doğal).",
             "Soft Knee ve Sınır", "Ani yüksek patlamaları kırpmadan yumuşatır.",
             "Örnek Kaydet (5s)", "Durdur", "İşlenmiş Örneği Oynat", "Orijinal Örneği Oynat",
-            "WAV Test Masası", "Sentetik Gürültü Mikseri", "Gürültü Seviyesi", "Tanılama", "DSP Baypas",
+            "WAV Test Masası", "Sentetik Gürültü Mikseri", "Gürültü Seviyesi", "Tanılama",
             "İşlenmiş Testi Oynat", "Orijinal Testi Oynat", "Testi Durdur",
             "Giriş", "Çıkış", "kare", "DSP Gecikmesi", "Toplam Gecikme", "Ses Akışı: Sağlıklı"
         ),
         Language::Swedish => lang_pack!(
-            "Enkel", "Utvecklare", "Mikrofon", "Virtuell utgång", "Monitor (Utgångstest)", "Livemedhörning", "Mjuka mätare", "Monitor tystad: samma som Virtuell utgång", "Språk",
+            "Enkel", "Utvecklare", "Mikrofon", "Virtuell utgång", "Monitor (Utgångstest)", "Livemedhörning", "Starta med Windows (Fält)", "Monitor tystad: samma som Virtuell utgång", "Språk",
             "Spara", "Återställ", "Standard", "Till fältet", "Osparad",
             "Mikrofonnivå (efter gain)", "Slutlig bearbetad utgång",
             "Idealt talområde (-24 till -12 dBFS)", "Idealt utområde (-12 till -3 dBFS)",
@@ -567,12 +564,12 @@ pub fn strings_for(lang: Language) -> Strings {
             "Kompression", "Jämnar ut svagt och starkt tal (2.0:1 mjuk • 3.0:1 naturlig).",
             "Soft Knee & Tak", "Rundar av plötsliga toppar mjukt utan klippning.",
             "Spela in prov (5s)", "Stopp", "Spela bearbetat prov", "Spela originalprov",
-            "WAV-testbänk", "Syntetisk brusmixer", "Brusvolym", "Diagnostik", "Kringgå DSP",
+            "WAV-testbänk", "Syntetisk brusmixer", "Brusvolym", "Diagnostik",
             "Spela bearbetat test", "Spela originaltest", "Stoppa test",
             "Ingång", "Utgång", "bildrutor", "DSP-latens", "Total latens", "Ljudström: Frisk"
         ),
         Language::Norwegian => lang_pack!(
-            "Enkel", "Utvikler", "Mikrofon", "Virtuell utgang", "Monitor (Utgangssjekk)", "Direkte monitor", "Myke målere", "Monitor dempet: lik Virtuell utgang", "Språk",
+            "Enkel", "Utvikler", "Mikrofon", "Virtuell utgang", "Monitor (Utgangssjekk)", "Direkte monitor", "Start med Windows (Felt)", "Monitor dempet: lik Virtuell utgang", "Språk",
             "Lagre", "Tilbakestill", "Standard", "Til systemfelt", "Ulagret",
             "Mikrofonnivå (etter gain)", "Endelig behandlet utgang",
             "Ideell talesone (-24 til -12 dBFS)", "Ideell utgangssone (-12 til -3 dBFS)",
@@ -584,12 +581,12 @@ pub fn strings_for(lang: Language) -> Strings {
             "Kompresjon", "Jevner ut lav og høy tale (2.0:1 mild • 3.0:1 naturlig).",
             "Soft Knee & Grense", "Runder av høye topper mykt uten klipping.",
             "Ta opp prøve (5s)", "Stopp", "Spill behandlet prøve", "Spill originalprøve",
-            "WAV-testbenk", "Syntetisk støymikser", "Støyvolum", "Diagnostikk", "Omgå DSP",
+            "WAV-testbenk", "Syntetisk støymikser", "Støyvolum", "Diagnostikk",
             "Spill behandlet test", "Spill originaltest", "Stopp test",
             "Inngang", "Utgang", "rammer", "DSP-latens", "Total latens", "Lydstrøm: Sunn"
         ),
         Language::Danish => lang_pack!(
-            "Simpel", "Udvikler", "Mikrofon", "Virtuel udgang", "Monitor (Udgangstjek)", "Live-monitor", "Bløde målere", "Monitor dæmpet: samme som Virtuel udgang", "Sprog",
+            "Simpel", "Udvikler", "Mikrofon", "Virtuel udgang", "Monitor (Udgangstjek)", "Live-monitor", "Start med Windows (Bakke)", "Monitor dæmpet: samme som Virtuel udgang", "Sprog",
             "Gem", "Fortryd", "Standard", "Til bakke", "Ikke gemt",
             "Mikrofonniveau (efter gain)", "Endelig behandlet udgang",
             "Ideel talezone (-24 til -12 dBFS)", "Ideel udgangszone (-12 til -3 dBFS)",
@@ -601,12 +598,12 @@ pub fn strings_for(lang: Language) -> Strings {
             "Kompression", "Udjævner lav og høj tale (2.0:1 blid • 3.0:1 naturlig).",
             "Soft Knee & Loft", "Afrunder høje spidser blødt uden klipning.",
             "Optag prøve (5s)", "Stop", "Afspil behandlet prøve", "Afspil original prøve",
-            "WAV-testbænk", "Syntetisk støjmixer", "Støjvolumen", "Diagnostik", "Omgå DSP",
+            "WAV-testbænk", "Syntetisk støjmixer", "Støjvolumen", "Diagnostik",
             "Afspil behandlet test", "Afspil original test", "Stop test",
             "Indgang", "Udgang", "rammer", "DSP-forsinkelse", "Samlet forsinkelse", "Lydstrøm: Sund"
         ),
         Language::Finnish => lang_pack!(
-            "Yksinkertainen", "Kehittäjä", "Mikrofoni", "Virtuaalilähtö", "Monitori (Lähdön tarkistus)", "Live-kuuntelu", "Pehmeät mittarit", "Monitori mykistetty: sama kuin Virtuaalilähtö", "Kieli",
+            "Yksinkertainen", "Kehittäjä", "Mikrofoni", "Virtuaalilähtö", "Monitori (Lähdön tarkistus)", "Live-kuuntelu", "Käynnistä Windowsissa (Alue)", "Monitori mykistetty: sama kuin Virtuaalilähtö", "Kieli",
             "Tallenna", "Palauta", "Oletus", "Ilmaisinalueelle", "Tallentamaton",
             "Mikrofonitaso (vahvistuksen jälkeen)", "Käsitelty lähtö",
             "Ihanteellinen puhealue (-24…-12 dBFS)", "Ihanteellinen lähtöalue (-12…-3 dBFS)",
@@ -618,12 +615,12 @@ pub fn strings_for(lang: Language) -> Strings {
             "Kompressio", "Tasaa hiljaisen ja kovan puheen (2.0:1 kevyt • 3.0:1 luonnollinen).",
             "Soft Knee & Raja", "Pyöristää kovat huiput pehmeästi ilman säröä.",
             "Tallenna näyte (5s)", "Pysäytä", "Toista käsitelty näyte", "Toista alkuperäinen näyte",
-            "WAV-testipenkki", "Synteettinen kohinamikseri", "Kohinan voimakkuus", "Diagnostiikka", "Ohita DSP",
+            "WAV-testipenkki", "Synteettinen kohinamikseri", "Kohinan voimakkuus", "Diagnostiikka",
             "Toista käsitelty testi", "Toista alkuperäinen testi", "Pysäytä testi",
             "Tulo", "Lähtö", "näytettä", "DSP-viive", "Kokonaisviive", "Äänivirta: Terve"
         ),
         Language::Greek => lang_pack!(
-            "Απλή", "Προγραμματιστής", "Μικρόφωνο", "Εικονική έξοδος", "Μόνιτορ (Έλεγχος εξόδου)", "Ζωντανή ακρόαση", "Ομαλοί μετρητές", "Μόνιτορ σε σίγαση: ίδιο με Εικονική έξοδο", "Γλώσσα",
+            "Απλή", "Προγραμματιστής", "Μικρόφωνο", "Εικονική έξοδος", "Μόνιτορ (Έλεγχος εξόδου)", "Ζωντανή ακρόαση", "Εκκίνηση με Windows (Δίσκος)", "Μόνιτορ σε σίγαση: ίδιο με Εικονική έξοδο", "Γλώσσα",
             "Αποθήκευση", "Επαναφορά", "Προεπιλογή", "Ελαχιστοποίηση", "Μη αποθηκευμένο",
             "Επίπεδο εισόδου (μετά το gain)", "Τελική επεξεργασμένη έξοδος",
             "Ιδανική ζώνη ομιλίας (-24 έως -12 dBFS)", "Ιδανική ζώνη εξόδου (-12 έως -3 dBFS)",
@@ -635,12 +632,12 @@ pub fn strings_for(lang: Language) -> Strings {
             "Συμπίεση", "Εξισορροπεί χαμηλή και δυνατή ομιλία (2.0:1 απαλή • 3.0:1 φυσική).",
             "Soft Knee & Όριο", "Στρογγυλεύει ομαλά τις απότομες κορυφές χωρίς παραμόρφωση.",
             "Εγγραφή δείγματος (5δ)", "Διακοπή", "Αναπαραγωγή επεξεργασμένου", "Αναπαραγωγή πρωτότυπου",
-            "Πάγκος δοκιμών WAV", "Μίκτης συνθετικού θορύβου", "Ένταση θορύβου", "Διαγνωστικά", "Παράκαμψη DSP",
+            "Πάγκος δοκιμών WAV", "Μίκτης συνθετικού θορύβου", "Ένταση θορύβου", "Διαγνωστικά",
             "Αναπαραγωγή επεξεργασμένου τεστ", "Αναπαραγωγή πρωτότυπου τεστ", "Διακοπή τεστ",
             "Είσοδος", "Έξοδος", "καρέ", "Καθυστέρηση DSP", "Συνολική καθυστέρηση", "Ροή ήχου: Υγιής"
         ),
         Language::Indonesian => lang_pack!(
-            "Sederhana", "Pengembang", "Mikrofon", "Output Virtual", "Monitor (Cek Output)", "Monitor Langsung", "Meter Halus", "Monitor Dibisukan: Sama dengan Output Virtual", "Bahasa",
+            "Sederhana", "Pengembang", "Mikrofon", "Output Virtual", "Monitor (Cek Output)", "Monitor Langsung", "Mulai dengan Windows (Baki)", "Monitor Dibisukan: Sama dengan Output Virtual", "Bahasa",
             "Simpan", "Kembalikan", "Default", "Ke Baki", "Belum disimpan",
             "Level Input Mikrofon", "Output Akhir Terproses",
             "Zona Bicara Ideal (-24 hingga -12 dBFS)", "Zona Output Ideal (-12 hingga -3 dBFS)",
@@ -652,12 +649,12 @@ pub fn strings_for(lang: Language) -> Strings {
             "Kompresi", "Menyeimbangkan suara pelan dan keras (2.0:1 halus • 3.0:1 alami).",
             "Soft Knee & Batas", "Meratakan lonjakan suara keras tanpa kliping.",
             "Rekam Sampel (5d)", "Hentikan", "Putar Sampel Terproses", "Putar Sampel Asli",
-            "Meja Uji WAV", "Pencampur Derau Sintetis", "Volume Derau", "Diagnostik", "Bypass DSP",
+            "Meja Uji WAV", "Pencampur Derau Sintetis", "Volume Derau", "Diagnostik",
             "Putar Uji Terproses", "Putar Uji Asli", "Hentikan Uji",
             "Input", "Output", "frame", "Latensi DSP", "Total Latensi", "Aliran Audio: Sehat"
         ),
         Language::Malay => lang_pack!(
-            "Ringkas", "Pembangun", "Mikrofon", "Output Maya", "Monitor (Semakan Output)", "Monitor Langsung", "Meter Lancar", "Monitor Dibisukan: Sama dengan Output Maya", "Bahasa",
+            "Ringkas", "Pembangun", "Mikrofon", "Output Maya", "Monitor (Semakan Output)", "Monitor Langsung", "Mula dengan Windows (Dulang)", "Monitor Dibisukan: Sama dengan Output Maya", "Bahasa",
             "Simpan", "Pulihkan", "Lalai", "Ke Dulang", "Belum disimpan",
             "Aras Input Mikrofon", "Output Akhir Diproses",
             "Zon Pertuturan Ideal (-24 hingga -12 dBFS)", "Zon Output Ideal (-12 hingga -3 dBFS)",
@@ -669,12 +666,12 @@ pub fn strings_for(lang: Language) -> Strings {
             "Mampatan", "Menyeimbangkan suara perlahan dan kuat (2.0:1 lembut • 3.0:1 semula jadi).",
             "Soft Knee & Had", "Melembutkan puncak kuat supaya audio tidak pecah.",
             "Rakam Sampel (5s)", "Henti", "Main Sampel Diproses", "Main Sampel Asal",
-            "Meja Ujian WAV", "Pengadun Hingar Sintetik", "Tahap Hingar", "Diagnostik", "Pintas DSP",
+            "Meja Ujian WAV", "Pengadun Hingar Sintetik", "Tahap Hingar", "Diagnostik",
             "Main Ujian Diproses", "Main Ujian Asal", "Henti Ujian",
             "Input", "Output", "bingkai", "Kependaman DSP", "Jumlah Kependaman", "Aliran Audio: Sihat"
         ),
         Language::Vietnamese => lang_pack!(
-            "Đơn giản", "Nhà phát triển", "Mic đầu vào", "Đầu ra ảo", "Kiểm âm (Kiểm tra đầu ra)", "Nghe trực tiếp", "Làm mượt thước đo", "Đã tắt kiểm âm: Trùng với Đầu ra ảo", "Ngôn ngữ",
+            "Đơn giản", "Nhà phát triển", "Mic đầu vào", "Đầu ra ảo", "Kiểm âm (Kiểm tra đầu ra)", "Nghe trực tiếp", "Chạy cùng Windows (Khay)", "Đã tắt kiểm âm: Trùng với Đầu ra ảo", "Ngôn ngữ",
             "Lưu cài đặt", "Hoàn tác", "Mặc định", "Thu nhỏ khay", "Chưa lưu",
             "Mức mic đầu vào (sau khuếch đại)", "Đầu ra đã xử lý",
             "Vùng nói lý tưởng (-24 đến -12 dBFS)", "Vùng đầu ra lý tưởng (-12 đến -3 dBFS)",
@@ -686,12 +683,12 @@ pub fn strings_for(lang: Language) -> Strings {
             "Nén âm", "Cân bằng giọng nhỏ và lớn (2.0:1 nhẹ • 3.0:1 tự nhiên).",
             "Soft Knee & Trần đỉnh", "Làm mượt các đỉnh âm đột ngột để không bị vỡ tiếng.",
             "Ghi mẫu (5s)", "Dừng", "Phát mẫu đã xử lý", "Phát mẫu gốc",
-            "Bàn kiểm thử WAV", "Bộ trộn nhiễu tổng hợp", "Mức nhiễu", "Chẩn đoán", "Bỏ qua DSP",
+            "Bàn kiểm thử WAV", "Bộ trộn nhiễu tổng hợp", "Mức nhiễu", "Chẩn đoán",
             "Phát thử đã xử lý", "Phát thử bản gốc", "Dừng phát thử",
             "Đầu vào", "Đầu ra", "khung", "Độ trễ DSP", "Tổng độ trễ", "Luồng âm thanh: Ổn định"
         ),
         Language::Filipino => lang_pack!(
-            "Simple", "Developer", "Mikropono", "Virtual Output", "Monitor (Suri ng Output)", "Live Monitor", "Makinis na Metro", "Naka-mute ang Monitor: Kapareho ng Virtual Output", "Wika",
+            "Simple", "Developer", "Mikropono", "Virtual Output", "Monitor (Suri ng Output)", "Live Monitor", "Simulan sa Windows (Tray)", "Naka-mute ang Monitor: Kapareho ng Virtual Output", "Wika",
             "I-save", "Ibalik", "Default", "I-minimize sa Tray", "Hindi pa na-save",
             "Antas ng Input (Pagkatapos ng Gain)", "Huling Naprosesong Output",
             "Tamang Sona ng Boses (-24 hanggang -12 dBFS)", "Tamang Sona ng Output (-12 hanggang -3 dBFS)",
@@ -703,12 +700,12 @@ pub fn strings_for(lang: Language) -> Strings {
             "Compression", "Pinapantay ang mahina at malakas na boses (2.0:1 banayad • 3.0:1 natural).",
             "Soft Knee at Peak Cap", "Pinapakinis ang biglaang lakas para hindi mag-clip.",
             "Mag-record (5s)", "Ihinto", "I-play ang Naproseso", "I-play ang Orihinal",
-            "WAV Test Bench", "Synthetic Noise Mixer", "Antas ng Ingay", "Diagnostics", "I-bypass ang DSP",
+            "WAV Test Bench", "Synthetic Noise Mixer", "Antas ng Ingay", "Diagnostics",
             "I-play ang Naprosesong Test", "I-play ang Orihinal na Test", "Ihinto ang Test",
             "Input", "Output", "frames", "DSP Latency", "Kabuuang Latency", "Daloy ng Audio: Maayos"
         ),
         Language::Japanese => lang_pack!(
-            "シンプル", "開発者", "入力マイク", "仮想出力", "モニター (出力確認)", "ライブモニター", "メーター平滑化", "モニター消音中: 仮想出力と同一デバイス", "言語",
+            "シンプル", "開発者", "入力マイク", "仮想出力", "モニター (出力確認)", "ライブモニター", "Windows起動時に開始 (トレイ)", "モニター消音中: 仮想出力と同一デバイス", "言語",
             "設定を保存", "元に戻す", "初期値に戻す", "トレイに最小化", "未保存",
             "マイク入力レベル (ゲイン後)", "最終処理出力",
             "理想的な音声ゾーン (-24 ～ -12 dBFS)", "理想的な出力ゾーン (-12 ～ -3 dBFS)",
@@ -720,12 +717,12 @@ pub fn strings_for(lang: Language) -> Strings {
             "コンプレッサー", "大小の声量を均一化します (2.0:1 軽め • 3.0:1 自然)。",
             "ソフトニー＆上限", "突発的な大音量を滑らかに抑え音割れを防ぎます。",
             "サンプル録音 (5秒)", "停止", "処理後サンプルを再生", "元サンプルを再生",
-            "WAVテストベンチ", "合成ノイズミキサー", "ノイズ音量", "診断情報", "DSPバイパス",
+            "WAVテストベンチ", "合成ノイズミキサー", "ノイズ音量", "診断情報",
             "処理後テスト再生", "元テスト音声を再生", "テスト再生を停止",
             "入力", "出力", "フレーム", "DSP遅延", "合計遅延", "音声ストリーム: 正常"
         ),
         Language::Korean => lang_pack!(
-            "간편", "개발자", "입력 마이크", "가상 출력", "모니터 (출력 확인)", "실시간 모니터", "부드러운 미터", "모니터 음소거: 가상 출력과 동일", "언어",
+            "간편", "개발자", "입력 마이크", "가상 출력", "모니터 (출력 확인)", "실시간 모니터", "Windows와 함께 시작 (트레이)", "모니터 음소거: 가상 출력과 동일", "언어",
             "설정 저장", "되돌리기", "기본값 복원", "트레이로 최소화", "저장 안 됨",
             "마이크 입력 레벨 (게인 후)", "최종 처리 출력",
             "이상적인 음성 구간 (-24 ~ -12 dBFS)", "이상적인 출력 구간 (-12 ~ -3 dBFS)",
@@ -737,12 +734,12 @@ pub fn strings_for(lang: Language) -> Strings {
             "컴프레션", "작은 소리와 큰 소리를 고르게 맞춥니다 (2.0:1 부드럽게 • 3.0:1 자연스럽게).",
             "소프트 니 & 피크 제한", "갑작스러운 큰 소리를 부드럽게 눌러 클리핑을 방지합니다.",
             "샘플 녹음 (5초)", "중지", "처리된 샘플 재생", "원본 샘플 재생",
-            "WAV 테스트 벤치", "합성 노이즈 믹서", "노이즈 볼륨", "진단", "DSP 바이패스",
+            "WAV 테스트 벤치", "합성 노이즈 믹서", "노이즈 볼륨", "진단",
             "처리된 테스트 재생", "원본 테스트 재생", "테스트 중지",
             "입력", "출력", "프레임", "DSP 지연", "총 지연", "오디오 스트림: 정상"
         ),
         Language::ChineseSimplified => lang_pack!(
-            "简洁", "开发者", "输入麦克风", "虚拟输出", "监听（输出检查）", "实时监听", "平滑电平表", "监听已静音：与虚拟输出相同", "语言",
+            "简洁", "开发者", "输入麦克风", "虚拟输出", "监听（输出检查）", "实时监听", "随 Windows 启动（托盘）", "监听已静音：与虚拟输出相同", "语言",
             "保存设置", "撤销更改", "恢复默认", "最小化到托盘", "未保存",
             "麦克风输入电平（增益后）", "最终处理输出",
             "理想语音区 (-24 至 -12 dBFS)", "理想输出区 (-12 至 -3 dBFS)",
@@ -754,12 +751,12 @@ pub fn strings_for(lang: Language) -> Strings {
             "压缩", "平衡轻声与响亮语音（2.0:1 柔和 • 3.0:1 自然人声）。",
             "软拐点与峰值上限", "平滑抑制突发大音量，防止爆音削波。",
             "录制样本 (5秒)", "停止", "播放处理后样本", "播放原始样本",
-            "WAV 测试台", "合成噪声混音器", "噪声电平", "诊断信息", "旁路 DSP",
+            "WAV 测试台", "合成噪声混音器", "噪声电平", "诊断信息",
             "播放处理后测试", "播放原始测试", "停止测试",
             "输入", "输出", "帧", "DSP 延迟", "总延迟", "音频流：正常"
         ),
         Language::ChineseTraditional => lang_pack!(
-            "簡潔", "開發者", "輸入麥克風", "虛擬輸出", "監聽（輸出檢查）", "即時監聽", "平滑電平表", "監聽已靜音：與虛擬輸出相同", "語言",
+            "簡潔", "開發者", "輸入麥克風", "虛擬輸出", "監聽（輸出檢查）", "即時監聽", "隨 Windows 啟動（系統匣）", "監聽已靜音：與虛擬輸出相同", "語言",
             "儲存設定", "還原變更", "恢復預設", "最小化到系統匣", "未儲存",
             "麥克風輸入電平（增益後）", "最終處理輸出",
             "理想語音區 (-24 至 -12 dBFS)", "理想輸出區 (-12 至 -3 dBFS)",
@@ -771,7 +768,7 @@ pub fn strings_for(lang: Language) -> Strings {
             "壓縮", "平衡輕聲與響亮語音（2.0:1 柔和 • 3.0:1 自然人聲）。",
             "軟拐點與峰值上限", "平滑抑制突發大音量，防止破音削波。",
             "錄製樣本 (5秒)", "停止", "播放處理後樣本", "播放原始樣本",
-            "WAV 測試台", "合成雜訊混音器", "雜訊電平", "診斷資訊", "旁路 DSP",
+            "WAV 測試台", "合成雜訊混音器", "雜訊電平", "診斷資訊",
             "播放處理後測試", "播放原始測試", "停止測試",
             "輸入", "輸出", "影格", "DSP 延遲", "總延遲", "音訊串流：正常"
         ),

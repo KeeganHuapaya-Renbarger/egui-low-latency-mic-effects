@@ -12,6 +12,7 @@ use egui_low_latency_mic_cleanup::config::ConfigManager;
 use egui_low_latency_mic_cleanup::icon::generate_icon_rgba;
 
 fn main() -> eframe::Result<()> {
+    let start_in_tray = std::env::args().any(|a| a == "--tray");
     let cfg_mgr = ConfigManager::load_or_default();
     let win_rgba = generate_icon_rgba(256);
     let tray_rgba = generate_icon_rgba(32);
@@ -87,7 +88,7 @@ fn main() -> eframe::Result<()> {
     );
 
     let win_size = cfg_mgr.active.window_size;
-    let viewport = egui::ViewportBuilder::default()
+    let mut viewport = egui::ViewportBuilder::default()
         .with_inner_size(win_size)
         .with_min_inner_size([760.0, 520.0])
         .with_icon(egui::IconData {
@@ -95,6 +96,9 @@ fn main() -> eframe::Result<()> {
             width: 256,
             height: 256,
         });
+    if start_in_tray {
+        viewport = viewport.with_visible(false);
+    }
 
     let native_options = build_native_options(viewport);
 
@@ -105,11 +109,12 @@ fn main() -> eframe::Result<()> {
             if let Ok(mut guard) = ctx_slot.lock() {
                 *guard = Some(cc.egui_ctx.clone());
             }
-            Ok(Box::new(MicCleanupApp::new(
+            Ok(Box::new(MicCleanupApp::new_with_tray(
                 cc,
                 cfg_mgr,
                 Box::new(audio),
                 Some(tray_rx),
+                start_in_tray,
             )))
         }),
     );

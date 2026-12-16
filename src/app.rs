@@ -13,6 +13,7 @@ use crate::i18n::{strings_for, Language, Strings};
 use crate::noise::{
     apply_gain_db, generate_electrical_hum_hiss, generate_pc_fan_ac, generate_traffic_rumble,
 };
+use crate::startup;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ActiveTab {
@@ -102,9 +103,9 @@ pub struct MicCleanupApp {
     wav_files: Vec<PathBuf>,
     selected_wav_idx: usize,
     dev_input_trim_db: f32,
-    dev_bypass_dsp: bool,
     tray_rx: Option<Receiver<TrayEvent>>,
-    is_hidden_in_tray: bool,
+    pub is_hidden_in_tray: bool,
+    startup_enabled: bool,
     quit_requested: bool,
     status_note: Option<String>,
     editing_slider: Option<EditableSlider>,
@@ -118,23 +119,43 @@ impl MicCleanupApp {
     pub fn new(
         cc: &eframe::CreationContext<'_>,
         config: ConfigManager,
+        audio: Box<dyn AudioBackend>,
+        tray_rx: Option<Receiver<TrayEvent>>,
+    ) -> Self {
+        Self::new_with_tray(cc, config, audio, tray_rx, false)
+    }
+
+    /// Production constructor with explicit `--tray` silent-boot flag.
+    pub fn new_with_tray(
+        cc: &eframe::CreationContext<'_>,
+        config: ConfigManager,
         mut audio: Box<dyn AudioBackend>,
         tray_rx: Option<Receiver<TrayEvent>>,
+        start_in_tray: bool,
     ) -> Self {
         let mut fonts = FontManager::new();
         fonts.ensure_font_group(&cc.egui_ctx, config.active.language.font_group());
         cc.egui_ctx.set_visuals(egui::Visuals::dark());
 
-        audio.set_live_monitor(
-            config.active.live_monitor_enabled
-                && !(config.active.output_device.is_some()
-                    && config.active.output_device == config.active.monitor_device),
-        );
+        let has_dup = config.active.output_device.is_some()
+            && config.active.output_device == config.active.monitor_device;
+        audio.set_live_monitor(config.active.live_monitor_enabled && !start_in_tray && !has_dup);
         let input_devices = audio.list_input_devices();
         let output_devices = audio.list_output_devices();
-        let wav_files = discover_wav_files();
+        let wav_files = if start_in_tray {
+            Vec::new()
+        } else {
+            discover_wav_files()
+        };
         let mut dev_dsp_config = DspConfig::default();
         dev_dsp_config.input_gain.gain_db = 14.0;
+        let startup_enabled = startup::is_startup_enabled();
+
+        if start_in_tray {
+            cc.egui_ctx
+                .send_viewport_cmd(egui::ViewportCommand::Visible(false));
+            trim_process_working_set();
+        }
 
         Self {
             config,
@@ -148,9 +169,9 @@ impl MicCleanupApp {
             wav_files,
             selected_wav_idx: 0,
             dev_input_trim_db: -24.0,
-            dev_bypass_dsp: false,
             tray_rx,
-            is_hidden_in_tray: false,
+            is_hidden_in_tray: start_in_tray,
+            startup_enabled,
             quit_requested: false,
             status_note: None,
             editing_slider: None,
@@ -161,9 +182,14 @@ impl MicCleanupApp {
     }
 
     /// Deterministic constructor for headless `egui_kittest` UI tests.
-    pub fn new_for_test(mut audio: Box<dyn AudioBackend>) -> Self {
+    pub fn new_for_test(audio: Box<dyn AudioBackend>) -> Self {
+        Self::new_for_test_with_tray(audio, false)
+    }
+
+    /// Deterministic constructor for headless `egui_kittest` UI tests with `--tray` simulation.
+    pub fn new_for_test_with_tray(mut audio: Box<dyn AudioBackend>, start_in_tray: bool) -> Self {
         let config = ConfigManager::from_config(crate::config::AppConfig::default());
-        audio.set_live_monitor(config.active.live_monitor_enabled);
+        audio.set_live_monitor(config.active.live_monitor_enabled && !start_in_tray);
         let input_devices = audio.list_input_devices();
         let output_devices = audio.list_output_devices();
         let wav_files = discover_wav_files();
@@ -182,9 +208,9 @@ impl MicCleanupApp {
             wav_files,
             selected_wav_idx: 0,
             dev_input_trim_db: -24.0,
-            dev_bypass_dsp: false,
             tray_rx: None,
-            is_hidden_in_tray: false,
+            is_hidden_in_tray: start_in_tray,
+            startup_enabled: false,
             quit_requested: false,
             status_note: None,
             editing_slider: None,
@@ -411,13 +437,6 @@ impl MicCleanupApp {
 
             ui.add_space(6.0);
 
-            let mut smooth = self.config.active.smooth_meters;
-            if ui.toggle_value(&mut smooth, s.smooth_meters).changed() {
-                let _ = self.config.save_smooth_meters_only(smooth);
-            }
-
-            ui.add_space(6.0);
-
             let lang_lbl = ui.label(s.language);
             let mut picked_lang = None;
             let lang_resp = egui::ComboBox::from_id_salt("language_combo")
@@ -492,6 +511,15 @@ impl MicCleanupApp {
 
             if self.config.is_dirty() {
                 ui.colored_label(Color32::from_rgb(245, 185, 65), s.unsaved_changes);
+            }
+
+            if ui
+                .toggle_value(&mut self.startup_enabled, s.start_with_windows)
+                .changed()
+            {
+                if let Err(err) = startup::set_startup_enabled(self.startup_enabled) {
+                    self.status_note = Some(err);
+                }
             }
 
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -844,9 +872,6 @@ impl MicCleanupApp {
                 if ui.button(s.dev_stop_test).clicked() {
                     self.audio.stop_developer_playback();
                 }
-                if ui.toggle_value(&mut self.dev_bypass_dsp, s.dev_bypass_dsp).changed() {
-                    self.audio.set_bypass_dsp(self.dev_bypass_dsp);
-                }
             });
         });
 
@@ -939,15 +964,10 @@ impl MicCleanupApp {
         self.audio.set_live_monitor(self.effective_monitor_enabled());
         let snap = self.audio.snapshot();
         let dt = ctx.input(|i| i.stable_dt);
-        if self.config.active.smooth_meters {
-            self.display_in_peak_db =
-                step_meter_ballistics(self.display_in_peak_db, snap.post_gain_peak_dbfs.max(-60.0), dt);
-            self.display_out_peak_db =
-                step_meter_ballistics(self.display_out_peak_db, snap.output_peak_dbfs.max(-60.0), dt);
-        } else {
-            self.display_in_peak_db = snap.post_gain_peak_dbfs.max(-60.0);
-            self.display_out_peak_db = snap.output_peak_dbfs.max(-60.0);
-        }
+        self.display_in_peak_db =
+            step_meter_ballistics(self.display_in_peak_db, snap.post_gain_peak_dbfs.max(-60.0), dt);
+        self.display_out_peak_db =
+            step_meter_ballistics(self.display_out_peak_db, snap.output_peak_dbfs.max(-60.0), dt);
         let s = strings_for(self.config.active.language);
 
         egui::Panel::top("header_bar").show(ui, |ui| {

@@ -8,3 +8,4 @@ pub mod fonts;
 pub mod i18n;
 pub mod icon;
 pub mod noise;
+pub mod startup;

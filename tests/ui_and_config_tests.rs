@@ -7,13 +7,16 @@ use egui_low_latency_mic_cleanup::app::{
     parse_slider_input, step_meter_ballistics, ActiveTab, MicCleanupApp,
 };
 use egui_low_latency_mic_cleanup::audio::{
-    AudioBackend, AudioDiagnostics, AudioSnapshot, RecorderState,
+    cap_ring_buffer_latency, AudioBackend, AudioDiagnostics, AudioSnapshot, RecorderState,
 };
 use egui_low_latency_mic_cleanup::config::{AppConfig, ConfigManager};
 use egui_low_latency_mic_cleanup::dsp::DspConfig;
 use egui_low_latency_mic_cleanup::fonts::FontGroup;
 use egui_low_latency_mic_cleanup::i18n::{strings_for, Language};
 use egui_low_latency_mic_cleanup::icon::generate_icon_rgba;
+use egui_low_latency_mic_cleanup::startup::{
+    is_startup_enabled_at_key, set_startup_enabled_at_key,
+};
 
 #[derive(Default)]
 struct MockAudioState {
@@ -394,7 +397,7 @@ fn test_i18n_no_english_fallback_on_non_english_gain_hint_and_diagnostics() {
         assert!(!s.diag_dsp_latency.trim().is_empty());
         assert!(!s.diag_total_latency.trim().is_empty());
         assert!(!s.diag_stream_healthy.trim().is_empty());
-        assert!(!s.smooth_meters.trim().is_empty());
+        assert!(!s.start_with_windows.trim().is_empty());
         assert!(!s.monitor_muted_duplicate.trim().is_empty());
         if lang != Language::English {
             assert_ne!(
@@ -483,4 +486,51 @@ fn test_icon_generator_valid_rgba_all_sizes() {
         .join("assets")
         .join("app.ico");
     std::fs::write(&ico_path, &ico).unwrap();
+}
+
+#[test]
+fn test_output_ring_buffer_prevents_standing_backlog_delay() {
+    use ringbuf::traits::{Observer, Producer, Split};
+    use ringbuf::HeapRb;
+
+    let (mut prod, mut cons) = HeapRb::<f32>::new(32_768).split();
+    // Push 500 ms @ 48 kHz (24,000 samples) without draining
+    for i in 0..24_000 {
+        let _ = prod.try_push(i as f32);
+    }
+    let cap_25ms = 48_000 / 40; // 1,200 samples = 25 ms
+    cap_ring_buffer_latency(&mut cons, cap_25ms);
+    assert!(
+        cons.occupied_len() <= cap_25ms,
+        "Expected <= {} samples (25 ms), got {}",
+        cap_25ms,
+        cons.occupied_len()
+    );
+}
+
+#[test]
+fn test_windows_startup_registry_toggle_writes_and_removes_tray_flag() {
+    const TEST_SUBKEY: &str = r"Software\egui-low-latency-mic-cleanup-test\Run";
+    let _ = set_startup_enabled_at_key(TEST_SUBKEY, false);
+    assert!(!is_startup_enabled_at_key(TEST_SUBKEY));
+
+    set_startup_enabled_at_key(TEST_SUBKEY, true).unwrap();
+    assert!(is_startup_enabled_at_key(TEST_SUBKEY));
+
+    set_startup_enabled_at_key(TEST_SUBKEY, false).unwrap();
+    assert!(!is_startup_enabled_at_key(TEST_SUBKEY));
+}
+
+#[test]
+fn test_tray_cli_flag_boots_hidden_with_monitor_muted() {
+    let (backend, mock) = MockAudioBackend::new();
+    let app = MicCleanupApp::new_for_test_with_tray(Box::new(backend), true);
+    let mut harness = Harness::new_ui_state(|ui, app| app.render_ui(ui), app);
+
+    harness.run();
+    assert!(harness.state().is_hidden_in_tray);
+    assert!(
+        !mock.lock().unwrap().live_monitor_effective,
+        "--tray boot must mute Monitor Output even when live_monitor_enabled is true"
+    );
 }
