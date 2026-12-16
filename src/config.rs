@@ -78,9 +78,31 @@ impl ConfigManager {
         }
     }
 
+    /// Create a `ConfigManager` backed by an explicit path (for persistence tests).
+    pub fn from_path_for_test(path: PathBuf, config: AppConfig) -> Self {
+        Self {
+            saved: config.clone(),
+            active: config,
+            path,
+        }
+    }
+
     /// True if `active` differs from `saved`.
     pub fn is_dirty(&self) -> bool {
         self.active != self.saved
+    }
+
+    /// Immediately persist `language` to disk without overwriting previously saved audio settings
+    /// or clearing `is_dirty()` on unsaved audio edits.
+    pub fn save_language_only(&mut self, lang: Language) -> Result<(), String> {
+        self.active.language = lang;
+        self.saved.language = lang;
+        if let Some(parent) = self.path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        let json = serde_json::to_string_pretty(&self.saved).map_err(|e| e.to_string())?;
+        std::fs::write(&self.path, json).map_err(|e| e.to_string())?;
+        Ok(())
     }
 
     /// Persist `active` to disk and update `saved`.

@@ -4,7 +4,7 @@
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct InputGainConfig {
-    /// Gain in dB (`-12.0` to `+40.0`, default `+10.0`).
+    /// Gain in dB (`-24.0` to `+40.0`, default `+10.0`).
     pub gain_db: f32,
 }
 
@@ -29,7 +29,7 @@ impl InputGainStage {
     /// Create a new `InputGainStage` at `sample_rate` (48,000 Hz internal).
     pub fn new(sample_rate: u32, config: InputGainConfig) -> Self {
         let ramp_samples = ((sample_rate as f32) * 0.005).round().max(1.0) as usize;
-        let initial = db_to_linear(config.gain_db.clamp(-12.0, 40.0));
+        let initial = db_to_linear(config.gain_db.clamp(-24.0, 40.0));
         Self {
             current_linear: initial,
             target_linear: initial,
@@ -41,9 +41,9 @@ impl InputGainStage {
         }
     }
 
-    /// Update target gain in dB (`-12.0` to `+40.0`) with ~5 ms smoothing.
+    /// Update target gain in dB (`-24.0` to `+40.0`) with ~5 ms smoothing.
     pub fn set_config(&mut self, config: InputGainConfig) {
-        let clamped_db = config.gain_db.clamp(-12.0, 40.0);
+        let clamped_db = config.gain_db.clamp(-24.0, 40.0);
         let new_target = db_to_linear(clamped_db);
         if (new_target - self.target_linear).abs() > 1e-6 {
             self.target_linear = new_target;

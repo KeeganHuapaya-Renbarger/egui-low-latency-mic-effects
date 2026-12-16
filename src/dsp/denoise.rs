@@ -93,7 +93,7 @@ impl RnNoiseStage {
 
         let vad_thresh = self.config.vad_threshold.clamp(0.0, 0.85);
         let grace_frames = ((self.config.vad_grace_ms.max(0.0)) / 10.0).round() as usize;
-        let strong_vocal_energy = post_gain_rms_dbfs >= noise_threshold_dbfs + 12.0;
+        let strong_vocal_energy = post_gain_rms_dbfs >= noise_threshold_dbfs + 6.0;
 
         for sample in buffer.iter_mut() {
             // Scale [-1.0, 1.0] -> i16 range for nnnoiseless
@@ -118,7 +118,7 @@ impl RnNoiseStage {
                     if self.grace_frames_remaining > 0 || vad_prob >= vad_thresh || strong_vocal_energy {
                         1.0_f32
                     } else {
-                        0.00316_f32 // -50 dB soft floor
+                        0.05012_f32 // -26.0 dB soft floor
                     };
 
                 let smooth = if target_gate > self.gate_gain { 0.30 } else { 0.08 };

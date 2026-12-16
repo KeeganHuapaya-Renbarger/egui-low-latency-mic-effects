@@ -60,10 +60,10 @@ impl AudioDiagnostics {
 pub struct AudioSnapshot {
     pub post_gain_peak_dbfs: f32,
     pub post_gain_rms_dbfs: f32,
-    pub post_gain_speaking_avg_dbfs: f32,
+    pub post_gain_syllable_dbfs: f32,
     pub output_peak_dbfs: f32,
     pub output_rms_dbfs: f32,
-    pub output_speaking_avg_dbfs: f32,
+    pub output_syllable_dbfs: f32,
     pub total_gain_reduction_db: f32,
     pub recorder_state: RecorderState,
     pub recorder_progress: f32,
@@ -82,7 +82,7 @@ pub trait AudioBackend {
     fn stop_recorder(&mut self);
     fn play_recorded_processed(&mut self);
     fn play_recorded_raw(&mut self);
-    fn play_developer_buffer(&mut self, samples_48k: Vec<f32>, processed: bool);
+    fn play_developer_buffer(&mut self, samples_48k: Vec<f32>, processed: bool, dev_config: DspConfig);
     fn stop_developer_playback(&mut self);
     fn snapshot(&self) -> AudioSnapshot;
 }
@@ -106,6 +106,7 @@ enum MonitorMsg {
 struct DevPlayMsg {
     samples_48k: Vec<f32>,
     processed: bool,
+    dev_config: DspConfig,
 }
 
 struct SharedRecBuffer {
@@ -450,7 +451,7 @@ impl AudioBackend for WasapiAudioEngine {
                 .store(snap.post_gain_rms_dbfs.to_bits(), Ordering::Relaxed);
             telem_out
                 .post_gain_speaking_avg_bits
-                .store(snap.post_gain_speaking_avg_dbfs.to_bits(), Ordering::Relaxed);
+                .store(snap.post_gain_syllable_dbfs.to_bits(), Ordering::Relaxed);
             telem_out
                 .output_peak_bits
                 .store(snap.output_peak_dbfs.to_bits(), Ordering::Relaxed);
@@ -459,7 +460,7 @@ impl AudioBackend for WasapiAudioEngine {
                 .store(snap.output_rms_dbfs.to_bits(), Ordering::Relaxed);
             telem_out
                 .output_speaking_avg_bits
-                .store(snap.output_speaking_avg_dbfs.to_bits(), Ordering::Relaxed);
+                .store(snap.output_syllable_dbfs.to_bits(), Ordering::Relaxed);
             telem_out
                 .total_gr_bits
                 .store(snap.total_gain_reduction_db.to_bits(), Ordering::Relaxed);
@@ -544,6 +545,7 @@ impl AudioBackend for WasapiAudioEngine {
                     }
 
                     if let Some(new_dev) = dev_cons.try_pop() {
+                        mon_dsp.set_config(new_dev.dev_config);
                         mon_dev_buf = Some(new_dev);
                         mon_dev_pos = 0;
                         mon_play_active = false;
@@ -681,11 +683,17 @@ impl AudioBackend for WasapiAudioEngine {
         self.push_mon(MonitorMsg::PlayRecorded { processed: false });
     }
 
-    fn play_developer_buffer(&mut self, samples_48k: Vec<f32>, processed: bool) {
+    fn play_developer_buffer(
+        &mut self,
+        samples_48k: Vec<f32>,
+        processed: bool,
+        dev_config: DspConfig,
+    ) {
         if let Some(prod) = &mut self.dev_prod {
             let _ = prod.try_push(DevPlayMsg {
                 samples_48k,
                 processed,
+                dev_config,
             });
         }
     }
@@ -704,7 +712,7 @@ impl AudioBackend for WasapiAudioEngine {
             post_gain_rms_dbfs: f32::from_bits(
                 self.telemetry.post_gain_rms_bits.load(Ordering::Relaxed),
             ),
-            post_gain_speaking_avg_dbfs: f32::from_bits(
+            post_gain_syllable_dbfs: f32::from_bits(
                 self.telemetry
                     .post_gain_speaking_avg_bits
                     .load(Ordering::Relaxed),
@@ -715,7 +723,7 @@ impl AudioBackend for WasapiAudioEngine {
             output_rms_dbfs: f32::from_bits(
                 self.telemetry.output_rms_bits.load(Ordering::Relaxed),
             ),
-            output_speaking_avg_dbfs: f32::from_bits(
+            output_syllable_dbfs: f32::from_bits(
                 self.telemetry
                     .output_speaking_avg_bits
                     .load(Ordering::Relaxed),

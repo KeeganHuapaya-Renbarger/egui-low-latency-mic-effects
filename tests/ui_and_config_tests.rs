@@ -88,7 +88,12 @@ impl AudioBackend for MockAudioBackend {
         }
     }
 
-    fn play_developer_buffer(&mut self, _samples_48k: Vec<f32>, processed: bool) {
+    fn play_developer_buffer(
+        &mut self,
+        _samples_48k: Vec<f32>,
+        processed: bool,
+        _dev_config: DspConfig,
+    ) {
         if let Ok(mut s) = self.state.lock() {
             s.dev_playing = true;
             s.dev_play_processed = processed;
@@ -111,10 +116,10 @@ impl AudioBackend for MockAudioBackend {
         AudioSnapshot {
             post_gain_peak_dbfs: -15.0,
             post_gain_rms_dbfs: -18.0,
-            post_gain_speaking_avg_dbfs: -17.5,
+            post_gain_syllable_dbfs: -16.5,
             output_peak_dbfs: -6.0,
             output_rms_dbfs: -9.0,
-            output_speaking_avg_dbfs: -8.5,
+            output_syllable_dbfs: -7.5,
             total_gain_reduction_db: 2.5,
             recorder_state: s.recorder_state,
             recorder_progress: 0.4,
@@ -280,11 +285,57 @@ fn test_clickable_numeric_input_parsing_and_clamping() {
 }
 
 #[test]
-fn test_i18n_no_english_fallback_on_non_english_gain_hint() {
+fn test_language_auto_save_preserves_unsaved_audio_settings() {
+    let tmp_path = std::env::temp_dir().join("egui_mic_cleanup_lang_autosave_test.json");
+    let _ = std::fs::remove_file(&tmp_path);
+
+    let mut mgr = ConfigManager::from_path_for_test(tmp_path.clone(), AppConfig::default());
+    mgr.active.dsp.input_gain.gain_db = 24.0; // Unsaved audio edit
+    assert!(mgr.is_dirty());
+
+    mgr.save_language_only(Language::Japanese).unwrap();
+    // Unsaved audio edit must remain active AND dirty!
+    assert_eq!(mgr.active.dsp.input_gain.gain_db, 24.0);
+    assert!(mgr.is_dirty());
+
+    // Reloading from disk must have Japanese language + original +10.0 dB saved gain
+    let reloaded = AppConfig::from_json_str(&std::fs::read_to_string(&tmp_path).unwrap()).unwrap();
+    assert_eq!(reloaded.language, Language::Japanese);
+    assert_eq!(reloaded.dsp.input_gain.gain_db, 10.0);
+    let _ = std::fs::remove_file(&tmp_path);
+}
+
+#[test]
+fn test_developer_tier_sandbox_does_not_dirty_simple_mode() {
+    let (backend, _mock) = MockAudioBackend::new();
+    let app = MicCleanupApp::new_for_test(Box::new(backend));
+    let mut harness = Harness::new_ui_state(|ui, app| app.render_ui(ui), app);
+
+    harness.get_by_label("Developer").click();
+    harness.run();
+    harness.get_by_label("-36 dB (SM58)").click();
+    harness.run();
+
+    // Developer sandbox changed to +26 dB, Simple Mode stayed at default +10 dB
+    assert_eq!(harness.state().dev_dsp_config.input_gain.gain_db, 26.0);
+    assert_eq!(harness.state().config.active.dsp.input_gain.gain_db, 10.0);
+    assert!(!harness.state().config.is_dirty());
+}
+
+#[test]
+fn test_i18n_no_english_fallback_on_non_english_gain_hint_and_diagnostics() {
     let en = strings_for(Language::English);
+    assert_eq!(en.input_mic, "Input Mic");
+    assert_eq!(en.output_cable, "Virtual Output");
+    assert_eq!(en.monitor_output, "Monitor (Output Check)");
     for &lang in &Language::ALL {
+        let s = strings_for(lang);
+        assert!(!s.diag_input.trim().is_empty());
+        assert!(!s.diag_output.trim().is_empty());
+        assert!(!s.diag_dsp_latency.trim().is_empty());
+        assert!(!s.diag_total_latency.trim().is_empty());
+        assert!(!s.diag_xruns.trim().is_empty());
         if lang != Language::English {
-            let s = strings_for(lang);
             assert_ne!(
                 s.gain_hint, en.gain_hint,
                 "Language {:?} still falls back to English gain_hint",

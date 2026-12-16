@@ -4,7 +4,6 @@ pub mod compressor;
 pub mod denoise;
 pub mod expander;
 pub mod gain;
-pub mod hum_filter;
 pub mod limiter;
 pub mod resampler;
 
@@ -13,8 +12,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use compressor::{CompressorConfig, KotelnikovCompressorStage};
 use denoise::{RnNoiseConfig, RnNoiseStage};
 use expander::{BertomExpanderStage, ExpanderConfig};
-use gain::{db_to_linear, linear_to_dbfs, InputGainConfig, InputGainStage};
-use hum_filter::{HumNotchConfig, HumNotchStage};
+use gain::{InputGainConfig, InputGainStage};
 use limiter::{LimiterConfig, SoftKneeLimiterStage};
 use resampler::WindowedSincResampler;
 
@@ -25,12 +23,11 @@ pub const FRAME_SIZE: usize = 480;
 
 const SCRATCH_CAP: usize = 8192;
 
-/// Combined configuration for all 5 DSP stages + optional hum notch filter.
+/// Combined configuration for all 5 DSP stages.
 #[derive(Debug, Clone, Copy, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct DspConfig {
     pub input_gain: InputGainConfig,
-    pub hum_filter: HumNotchConfig,
     pub expander: ExpanderConfig,
     pub denoise: RnNoiseConfig,
     pub compressor: CompressorConfig,
@@ -42,10 +39,10 @@ pub struct DspConfig {
 pub struct DspTelemetry {
     post_gain_peak_bits: AtomicU32,
     post_gain_rms_bits: AtomicU32,
-    post_gain_speaking_avg_bits: AtomicU32,
+    post_gain_syllable_bits: AtomicU32,
     output_peak_bits: AtomicU32,
     output_rms_bits: AtomicU32,
-    output_speaking_avg_bits: AtomicU32,
+    output_syllable_bits: AtomicU32,
     total_gr_bits: AtomicU32,
 }
 
@@ -54,10 +51,10 @@ pub struct DspTelemetry {
 pub struct DspTelemetrySnapshot {
     pub post_gain_peak_dbfs: f32,
     pub post_gain_rms_dbfs: f32,
-    pub post_gain_speaking_avg_dbfs: f32,
+    pub post_gain_syllable_dbfs: f32,
     pub output_peak_dbfs: f32,
     pub output_rms_dbfs: f32,
-    pub output_speaking_avg_dbfs: f32,
+    pub output_syllable_dbfs: f32,
     pub total_gain_reduction_db: f32,
 }
 
@@ -67,10 +64,10 @@ impl DspTelemetry {
         Self {
             post_gain_peak_bits: AtomicU32::new(neg_inf),
             post_gain_rms_bits: AtomicU32::new(neg_inf),
-            post_gain_speaking_avg_bits: AtomicU32::new(neg_inf),
+            post_gain_syllable_bits: AtomicU32::new(neg_inf),
             output_peak_bits: AtomicU32::new(neg_inf),
             output_rms_bits: AtomicU32::new(neg_inf),
-            output_speaking_avg_bits: AtomicU32::new(neg_inf),
+            output_syllable_bits: AtomicU32::new(neg_inf),
             total_gr_bits: AtomicU32::new(0.0_f32.to_bits()),
         }
     }
@@ -80,14 +77,14 @@ impl DspTelemetry {
             .store(snap.post_gain_peak_dbfs.to_bits(), Ordering::Relaxed);
         self.post_gain_rms_bits
             .store(snap.post_gain_rms_dbfs.to_bits(), Ordering::Relaxed);
-        self.post_gain_speaking_avg_bits
-            .store(snap.post_gain_speaking_avg_dbfs.to_bits(), Ordering::Relaxed);
+        self.post_gain_syllable_bits
+            .store(snap.post_gain_syllable_dbfs.to_bits(), Ordering::Relaxed);
         self.output_peak_bits
             .store(snap.output_peak_dbfs.to_bits(), Ordering::Relaxed);
         self.output_rms_bits
             .store(snap.output_rms_dbfs.to_bits(), Ordering::Relaxed);
-        self.output_speaking_avg_bits
-            .store(snap.output_speaking_avg_dbfs.to_bits(), Ordering::Relaxed);
+        self.output_syllable_bits
+            .store(snap.output_syllable_dbfs.to_bits(), Ordering::Relaxed);
         self.total_gr_bits
             .store(snap.total_gain_reduction_db.to_bits(), Ordering::Relaxed);
     }
@@ -96,13 +93,13 @@ impl DspTelemetry {
         DspTelemetrySnapshot {
             post_gain_peak_dbfs: f32::from_bits(self.post_gain_peak_bits.load(Ordering::Relaxed)),
             post_gain_rms_dbfs: f32::from_bits(self.post_gain_rms_bits.load(Ordering::Relaxed)),
-            post_gain_speaking_avg_dbfs: f32::from_bits(
-                self.post_gain_speaking_avg_bits.load(Ordering::Relaxed),
+            post_gain_syllable_dbfs: f32::from_bits(
+                self.post_gain_syllable_bits.load(Ordering::Relaxed),
             ),
             output_peak_dbfs: f32::from_bits(self.output_peak_bits.load(Ordering::Relaxed)),
             output_rms_dbfs: f32::from_bits(self.output_rms_bits.load(Ordering::Relaxed)),
-            output_speaking_avg_dbfs: f32::from_bits(
-                self.output_speaking_avg_bits.load(Ordering::Relaxed),
+            output_syllable_dbfs: f32::from_bits(
+                self.output_syllable_bits.load(Ordering::Relaxed),
             ),
             total_gain_reduction_db: f32::from_bits(self.total_gr_bits.load(Ordering::Relaxed)),
         }
@@ -114,7 +111,6 @@ pub struct DspPipeline {
     input_resampler: WindowedSincResampler,
     output_resampler: WindowedSincResampler,
     gain: InputGainStage,
-    hum_filter: HumNotchStage,
     expander: BertomExpanderStage,
     denoise: RnNoiseStage,
     compressor: KotelnikovCompressorStage,
@@ -122,10 +118,10 @@ pub struct DspPipeline {
     telemetry: DspTelemetry,
     scratch_48k: Vec<f32>,
     noise_threshold_dbfs: f32,
-    in_speaking_sq_ema: f32,
-    out_speaking_sq_ema: f32,
-    speaking_active: bool,
-    speaking_hold_samples: usize,
+    in_syllable_peak_db: f32,
+    out_syllable_peak_db: f32,
+    syllable_active: bool,
+    syllable_hold_samples: usize,
 }
 
 impl DspPipeline {
@@ -135,7 +131,6 @@ impl DspPipeline {
             input_resampler: WindowedSincResampler::new(input_sample_rate, INTERNAL_SAMPLE_RATE),
             output_resampler: WindowedSincResampler::new(INTERNAL_SAMPLE_RATE, output_sample_rate),
             gain: InputGainStage::new(INTERNAL_SAMPLE_RATE, config.input_gain),
-            hum_filter: HumNotchStage::new(INTERNAL_SAMPLE_RATE, config.hum_filter),
             expander: BertomExpanderStage::new(INTERNAL_SAMPLE_RATE, config.expander),
             denoise: RnNoiseStage::new(config.denoise),
             compressor: KotelnikovCompressorStage::new(INTERNAL_SAMPLE_RATE, config.compressor),
@@ -143,17 +138,16 @@ impl DspPipeline {
             telemetry: DspTelemetry::new(),
             scratch_48k: vec![0.0; SCRATCH_CAP],
             noise_threshold_dbfs: config.expander.threshold_dbfs,
-            in_speaking_sq_ema: 0.0,
-            out_speaking_sq_ema: 0.0,
-            speaking_active: false,
-            speaking_hold_samples: 0,
+            in_syllable_peak_db: -120.0,
+            out_syllable_peak_db: -120.0,
+            syllable_active: false,
+            syllable_hold_samples: 0,
         }
     }
 
-    /// Update all stage configurations with zero heap allocations.
+    /// Update all 5 stage configurations with zero heap allocations.
     pub fn set_config(&mut self, config: DspConfig) {
         self.gain.set_config(config.input_gain);
-        self.hum_filter.set_config(config.hum_filter);
         self.expander.set_config(config.expander);
         self.denoise.set_config(config.denoise);
         self.compressor.set_config(config.compressor);
@@ -181,7 +175,6 @@ impl DspPipeline {
     /// Process an external-rate block with pre-allocated input/output resampling and zero heap allocations.
     pub fn process_resampled(&mut self, input: &[f32], output: &mut [f32]) -> usize {
         let n_48k = self.input_resampler.process(input, &mut self.scratch_48k);
-        // Process in-place without borrowing self.scratch_48k across &mut self
         let mut idx = 0;
         while idx < n_48k {
             let end = (idx + FRAME_SIZE).min(n_48k);
@@ -212,8 +205,6 @@ impl DspPipeline {
         let post_gain_rms_db = self.gain.rms_dbfs();
         let post_gain_peak_db = self.gain.peak_dbfs();
 
-        // Optional 60/50 Hz Hum Notch Filter
-        self.hum_filter.process_in_place(buffer);
         // Stage 2: Bertom 6-Band Expander
         self.expander.process_in_place(buffer);
         // Stage 3: nnnoiseless RNNoise (with energy-assisted VAD hold for singing/notes)
@@ -227,44 +218,43 @@ impl DspPipeline {
         let out_rms_db = self.limiter.rms_dbfs();
         let out_peak_db = self.limiter.peak_dbfs();
 
-        // Gated Speaking Average: 1.5 s rolling RMS while post-gain > Noise Threshold, held 3.0 s
-        if post_gain_rms_db > self.noise_threshold_dbfs {
-            let in_lin = db_to_linear(post_gain_rms_db);
-            let out_lin = db_to_linear(out_rms_db);
-            let alpha = (buffer.len() as f32 / (INTERNAL_SAMPLE_RATE as f32 * 1.5)).clamp(0.005, 1.0);
-            if !self.speaking_active {
-                self.in_speaking_sq_ema = in_lin * in_lin;
-                self.out_speaking_sq_ema = out_lin * out_lin;
-                self.speaking_active = true;
+        // Gated Speech Syllable Peak Envelope (~150 ms peak hold across active syllables, held 3.0 s after pause)
+        if post_gain_peak_db > self.noise_threshold_dbfs {
+            let release = (buffer.len() as f32 / (INTERNAL_SAMPLE_RATE as f32 * 0.15)).clamp(0.01, 1.0);
+            if !self.syllable_active {
+                self.in_syllable_peak_db = post_gain_peak_db;
+                self.out_syllable_peak_db = out_peak_db;
+                self.syllable_active = true;
             } else {
-                self.in_speaking_sq_ema += alpha * (in_lin * in_lin - self.in_speaking_sq_ema);
-                self.out_speaking_sq_ema += alpha * (out_lin * out_lin - self.out_speaking_sq_ema);
+                self.in_syllable_peak_db = if post_gain_peak_db >= self.in_syllable_peak_db {
+                    post_gain_peak_db
+                } else {
+                    self.in_syllable_peak_db + release * (post_gain_peak_db - self.in_syllable_peak_db)
+                };
+                self.out_syllable_peak_db = if out_peak_db >= self.out_syllable_peak_db {
+                    out_peak_db
+                } else {
+                    self.out_syllable_peak_db + release * (out_peak_db - self.out_syllable_peak_db)
+                };
             }
-            self.speaking_hold_samples = INTERNAL_SAMPLE_RATE as usize * 3;
-        } else if self.speaking_hold_samples > 0 {
-            self.speaking_hold_samples = self.speaking_hold_samples.saturating_sub(buffer.len());
-            if self.speaking_hold_samples == 0 {
-                self.speaking_active = false;
+            self.syllable_hold_samples = INTERNAL_SAMPLE_RATE as usize * 3;
+        } else if self.syllable_hold_samples > 0 {
+            self.syllable_hold_samples = self.syllable_hold_samples.saturating_sub(buffer.len());
+            if self.syllable_hold_samples == 0 {
+                self.syllable_active = false;
+                self.in_syllable_peak_db = -120.0;
+                self.out_syllable_peak_db = -120.0;
             }
         }
-
-        let (in_speaking_avg, out_speaking_avg) = if self.speaking_active {
-            (
-                linear_to_dbfs(self.in_speaking_sq_ema.sqrt()),
-                linear_to_dbfs(self.out_speaking_sq_ema.sqrt()),
-            )
-        } else {
-            (-120.0, -120.0)
-        };
 
         let total_gr = self.compressor.gain_reduction_db() + self.limiter.gain_reduction_db();
         self.telemetry.update(DspTelemetrySnapshot {
             post_gain_peak_dbfs: post_gain_peak_db,
             post_gain_rms_dbfs: post_gain_rms_db,
-            post_gain_speaking_avg_dbfs: in_speaking_avg,
+            post_gain_syllable_dbfs: self.in_syllable_peak_db,
             output_peak_dbfs: out_peak_db,
             output_rms_dbfs: out_rms_db,
-            output_speaking_avg_dbfs: out_speaking_avg,
+            output_syllable_dbfs: self.out_syllable_peak_db,
             total_gain_reduction_db: total_gr,
         });
     }

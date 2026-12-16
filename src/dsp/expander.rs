@@ -7,8 +7,8 @@ use super::gain::db_to_linear;
 /// Crossover frequencies for the 6-band splitter (Hz).
 pub const EXPANDER_BAND_FREQS_HZ: [f32; 6] = [60.0, 183.0, 560.0, 1_700.0, 5_200.0, 16_000.0];
 
-/// Default maximum attenuation per band in dB.
-pub const DEFAULT_BAND_MAX_ATTEN_DB: [f32; 6] = [-14.0, -7.0, -7.0, -8.0, -10.0, -12.0];
+/// Default maximum attenuation per band in dB (eased on 60/183 Hz for deep chest voices).
+pub const DEFAULT_BAND_MAX_ATTEN_DB: [f32; 6] = [-8.0, -4.0, -7.0, -8.0, -10.0, -12.0];
 
 /// Progressive HF bias threshold offsets (dB) per band when `hf_bias` is enabled.
 const HF_BIAS_OFFSETS_DB: [f32; 6] = [0.0, -1.5, -3.0, -5.0, -7.0, -9.0];
@@ -146,6 +146,7 @@ pub struct BertomExpanderStage {
     band_gain: [f32; 6],
     env_attack: f32,
     env_release: f32,
+    env_release_low: f32,
     gain_smooth: f32,
 }
 
@@ -176,6 +177,7 @@ impl BertomExpanderStage {
             band_gain: [1.0; 6],
             env_attack: 1.0 - (-1.0 / (sr * 0.002)).exp(),
             env_release: 1.0 - (-1.0 / (sr * 0.080)).exp(),
+            env_release_low: 1.0 - (-1.0 / (sr * 0.090)).exp(),
             gain_smooth: 1.0 - (-1.0 / (sr * 0.015)).exp(),
         }
     }
@@ -212,6 +214,8 @@ impl BertomExpanderStage {
                 let abs = band_sample.abs();
                 let coeff = if abs > self.band_env[idx] {
                     self.env_attack
+                } else if idx < 2 {
+                    self.env_release_low
                 } else {
                     self.env_release
                 };
