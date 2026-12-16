@@ -1,6 +1,6 @@
 # Third-Party Notices
 
-This project (`egui-low-latency-mic-cleanup`) is licensed under the Apache License, Version 2.0 (`LICENSE`). It incorporates or bundles the following third-party software and assets:
+This project (`egui-low-latency-mic-effects`) is licensed under the Apache License, Version 2.0 (`LICENSE`). It incorporates or bundles the following third-party software and assets:
 
 ## 1. Kokoro TTS (`Kokoro-82M`) — Audio Test Fixtures
 - **Source:** https://kokoroweb.app/
