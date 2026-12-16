@@ -1,0 +1,13 @@
+[package]
+name = "egui-low-latency-mic-cleanup"
+version = "0.1.0-alpha.1"
+edition = "2021"
+license = "Apache-2.0"
+description = "Low-latency zero-allocation 5-stage real-time microphone cleanup DSP engine"
+
+[dependencies]
+nnnoiseless = "0.5.2"
+
+[dev-dependencies]
+hound = "3.5.1"
+rustfft = "6.4.1"
