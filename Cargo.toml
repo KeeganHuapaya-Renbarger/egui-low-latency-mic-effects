@@ -1,6 +1,6 @@
 [package]
-name = "egui-low-latency-mic-cleanup"
-version = "0.2.0-beta.2"
+name = "egui-low-latency-mic-effects"
+version = "1.0.0"
 edition = "2021"
 license = "Apache-2.0"
 description = "Low-latency zero-allocation 5-stage real-time microphone cleanup DSP engine and desktop app"
@@ -21,3 +21,5 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_
 [dev-dependencies]
 egui_kittest = "0.38.1"
 rustfft = "6.4.1"
+
+

@@ -1,4 +1,4 @@
-//! `eframe` / `egui` desktop UI for `egui-low-latency-mic-cleanup`.
+//! `eframe` / `egui` desktop UI for `egui-low-latency-mic-effects`.
 
 use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
@@ -1197,3 +1197,4 @@ fn resample_linear_app(input: &[f32], from_rate: u32, to_rate: u32) -> Vec<f32> 
     }
     out
 }
+

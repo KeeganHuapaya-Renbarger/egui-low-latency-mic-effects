@@ -3,7 +3,7 @@ mod noise_gen;
 use std::f32::consts::PI;
 use std::path::{Path, PathBuf};
 
-use egui_low_latency_mic_cleanup::dsp::{
+use egui_low_latency_mic_effects::dsp::{
     DspConfig, DspPipeline, DspTelemetry, FRAME_SIZE, INTERNAL_SAMPLE_RATE,
 };
 use hound::WavReader;
@@ -265,13 +265,22 @@ fn test_multilingual_log_mel_convergence_all_41_voices() {
 
 #[test]
 fn test_input_gain_smoothing_and_expander_macro() {
-    use egui_low_latency_mic_cleanup::dsp::expander::ExpanderConfig;
-    use egui_low_latency_mic_cleanup::dsp::gain::{InputGainConfig, InputGainStage};
+    use egui_low_latency_mic_effects::dsp::expander::ExpanderConfig;
+    use egui_low_latency_mic_effects::dsp::gain::{InputGainConfig, InputGainStage};
 
     assert!((ExpanderConfig::threshold_from_macro_percent(65.0) - (-25.0)).abs() < 1e-4);
 
-    let mut gain = InputGainStage::new(INTERNAL_SAMPLE_RATE, InputGainConfig { gain_db: 0.0 });
-    gain.set_config(InputGainConfig { gain_db: 20.0 });
+    let mut gain = InputGainStage::new(
+        INTERNAL_SAMPLE_RATE,
+        InputGainConfig {
+            gain_db: 0.0,
+            auto_peak_cap: false,
+        },
+    );
+    gain.set_config(InputGainConfig {
+        gain_db: 20.0,
+        auto_peak_cap: false,
+    });
 
     // 10 ms buffer of constant 0.1 should ramp smoothly over ~5 ms (240 samples) rather than jumping to 1.0
     let mut buf = vec![0.1_f32; FRAME_SIZE];
@@ -477,8 +486,8 @@ fn test_deep_chest_voice_85_to_130hz_survives_expander_and_rnnoise() {
 
 #[test]
 fn test_input_gain_widened_range_minus_24_to_plus_40_db() {
-    use egui_low_latency_mic_cleanup::dsp::gain::{InputGainConfig, InputGainStage};
-    let gain = InputGainStage::new(INTERNAL_SAMPLE_RATE, InputGainConfig { gain_db: -24.0 });
+    use egui_low_latency_mic_effects::dsp::gain::{InputGainConfig, InputGainStage};
+    let gain = InputGainStage::new(INTERNAL_SAMPLE_RATE, InputGainConfig { gain_db: -24.0, auto_peak_cap: true });
     let mut buf = vec![0.5_f32; FRAME_SIZE];
     let mut g = gain;
     g.process_in_place(&mut buf);
@@ -592,7 +601,7 @@ fn test_calibrated_developer_tiers_land_in_ideal_output_zone() {
 
 #[test]
 fn test_compressor_ratios_and_dynamic_range_leveling() {
-    use egui_low_latency_mic_cleanup::dsp::compressor::{CompressorConfig, KotelnikovCompressorStage};
+    use egui_low_latency_mic_effects::dsp::compressor::{CompressorConfig, KotelnikovCompressorStage};
 
     let make_burst = |db: f32| -> Vec<f32> {
         let amp = db_to_linear(db);
@@ -643,7 +652,7 @@ fn test_compressor_ratios_and_dynamic_range_leveling() {
 
 #[test]
 fn test_soft_knee_curvature_and_brickwall_ceiling() {
-    use egui_low_latency_mic_cleanup::dsp::limiter::{LimiterConfig, SoftKneeLimiterStage};
+    use egui_low_latency_mic_effects::dsp::limiter::{LimiterConfig, SoftKneeLimiterStage};
 
     let mut hard = SoftKneeLimiterStage::new(LimiterConfig {
         ceiling_dbfs: -1.0,
@@ -682,7 +691,7 @@ fn test_soft_knee_curvature_and_brickwall_ceiling() {
 
 #[test]
 fn test_cutoff_threshold_gate_silences_below_floor() {
-    use egui_low_latency_mic_cleanup::dsp::expander::{BertomExpanderStage, ExpanderConfig};
+    use egui_low_latency_mic_effects::dsp::expander::{BertomExpanderStage, ExpanderConfig};
 
     let mut exp = BertomExpanderStage::new(
         INTERNAL_SAMPLE_RATE,
@@ -720,3 +729,140 @@ fn test_cutoff_threshold_gate_silences_below_floor() {
         in_high - out_high
     );
 }
+
+#[test]
+fn test_downward_auto_peak_cap_trims_loud_peaks_without_boosting_quiet() {
+    use egui_low_latency_mic_effects::dsp::gain::{InputGainConfig, InputGainStage};
+
+    let mut stage = InputGainStage::new(
+        INTERNAL_SAMPLE_RATE,
+        InputGainConfig {
+            gain_db: 18.0,
+            auto_peak_cap: true,
+        },
+    );
+
+    // 1. Normal speech (-34 dBFS raw + 18 dB = -16 dBFS, inside Ideal Speech Zone) -> 0.0 dB trim
+    let normal_amp = db_to_linear(-34.0);
+    let mut normal_buf: Vec<f32> = (0..INTERNAL_SAMPLE_RATE as usize / 2)
+        .map(|i| normal_amp * (2.0 * PI * 220.0 * i as f32 / INTERNAL_SAMPLE_RATE as f32).sin())
+        .collect();
+    stage.process_in_place(&mut normal_buf);
+    assert!(
+        (stage.peak_dbfs() - (-16.0)).abs() < 0.3,
+        "Normal speech below -12 dBFS must not be altered, got {:.2} dBFS",
+        stage.peak_dbfs()
+    );
+
+    // 2. Sudden close-mic loud speech (-18 dBFS raw + 18 dB = 0 dBFS) -> trimmed near -12 dBFS
+    let loud_amp = db_to_linear(-18.0);
+    let mut loud_buf: Vec<f32> = (0..INTERNAL_SAMPLE_RATE as usize / 2)
+        .map(|i| loud_amp * (2.0 * PI * 220.0 * i as f32 / INTERNAL_SAMPLE_RATE as f32).sin())
+        .collect();
+    stage.process_in_place(&mut loud_buf);
+    let tail_peak = linear_to_dbfs_test(peak_linear(&loud_buf[loud_buf.len() / 2..]));
+    assert!(
+        (-13.5..=-10.5).contains(&tail_peak),
+        "Loud close-mic speech should trim down near -12 dBFS, got {:.2} dBFS",
+        tail_peak
+    );
+
+    // 3. Stepping back to quiet speech (-42 dBFS raw + 18 dB = -24 dBFS) -> recovers to +18 dB, never boosts above
+    let quiet_amp = db_to_linear(-42.0);
+    let mut quiet_buf: Vec<f32> = (0..INTERNAL_SAMPLE_RATE as usize)
+        .map(|i| quiet_amp * (2.0 * PI * 220.0 * i as f32 / INTERNAL_SAMPLE_RATE as f32).sin())
+        .collect();
+    stage.process_in_place(&mut quiet_buf);
+    assert!(
+        (stage.peak_dbfs() - (-24.0)).abs() < 0.3,
+        "Quiet speech must recover to user gain (+18 dB -> -24 dBFS) without boosting, got {:.2} dBFS",
+        stage.peak_dbfs()
+    );
+}
+
+fn linear_to_dbfs_test(linear: f32) -> f32 {
+    if linear <= 1e-6 {
+        -120.0
+    } else {
+        20.0 * linear.log10()
+    }
+}
+
+
+#[test]
+fn test_lean_in_ramp_has_no_transient_overshoot_or_waveform_clipping() {
+    use egui_low_latency_mic_effects::dsp::gain::{InputGainConfig, InputGainStage};
+
+    // Simulate user set up at 2 ft (-34 dBFS raw + 18 dB = -16 dBFS) suddenly leaning in to 6 in (-14 dBFS raw -> +4 dBFS untrimmed)
+    let sr = INTERNAL_SAMPLE_RATE as f32;
+    let total_samples = INTERNAL_SAMPLE_RATE as usize; // 1.0 s
+    let ramp_start = INTERNAL_SAMPLE_RATE as usize / 4; // 250 ms normal speech
+    let ramp_end = ramp_start + (INTERNAL_SAMPLE_RATE as usize / 10); // 100 ms rapid lean-in
+
+    let mut raw_voice = Vec::with_capacity(total_samples);
+    for i in 0..total_samples {
+        let env_db = if i < ramp_start {
+            -34.0
+        } else if i < ramp_end {
+            let t = (i - ramp_start) as f32 / (ramp_end - ramp_start) as f32;
+            -34.0 + t * 20.0 // +20 dB sudden lean-in
+        } else {
+            -14.0
+        };
+        let amp = db_to_linear(env_db);
+        let t = i as f32 / sr;
+        let wave = 0.75 * (2.0 * PI * 180.0 * t).sin() + 0.25 * (2.0 * PI * 360.0 * t).sin();
+        raw_voice.push(amp * wave);
+    }
+
+    // Check Stage 1 post-gain peak overshoot across the entire lean-in transition
+    let mut stage1 = InputGainStage::new(
+        INTERNAL_SAMPLE_RATE,
+        InputGainConfig {
+            gain_db: 18.0,
+            auto_peak_cap: true,
+        },
+    );
+    let mut stage1_out = raw_voice.clone();
+    for chunk in stage1_out.chunks_mut(FRAME_SIZE) {
+        stage1.process_in_place(chunk);
+    }
+    let stage1_max_db = linear_to_dbfs_test(peak_linear(&stage1_out));
+    assert!(
+        stage1_max_db <= -8.5,
+        "Lean-in transient overshot Stage 1 ceiling: peak reached {:.2} dBFS (expected <= -8.5 dBFS)",
+        stage1_max_db
+    );
+
+    // Run full 5-stage pipeline and check for flat-topped waveform clipping or step clicks
+    let mut cfg = DspConfig::default();
+    cfg.input_gain.gain_db = 18.0;
+    cfg.input_gain.auto_peak_cap = true;
+    let mut pipeline = DspPipeline::new(INTERNAL_SAMPLE_RATE, INTERNAL_SAMPLE_RATE, cfg);
+
+    let mut final_out = vec![0.0_f32; total_samples];
+    for (in_c, out_c) in raw_voice.chunks(FRAME_SIZE).zip(final_out.chunks_mut(FRAME_SIZE)) {
+        pipeline.process_block(in_c, out_c);
+    }
+
+    let final_peak = peak_linear(&final_out);
+    assert!(final_peak <= 0.8913, "Output exceeded -1.0 dBFS ceiling: {:.5}", final_peak);
+
+    // Verify no consecutive samples sit pinned at the ceiling (flat-top clipping check)
+    let mut pinned_run = 0usize;
+    let mut max_pinned_run = 0usize;
+    for &s in &final_out {
+        if s.abs() >= 0.885 {
+            pinned_run += 1;
+            max_pinned_run = max_pinned_run.max(pinned_run);
+        } else {
+            pinned_run = 0;
+        }
+    }
+    assert!(
+        max_pinned_run <= 2,
+        "Detected flat-top waveform clipping ({} consecutive samples pinned at ceiling)",
+        max_pinned_run
+    );
+}
+

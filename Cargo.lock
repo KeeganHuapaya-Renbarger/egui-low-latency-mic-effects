@@ -1108,8 +1108,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "egui-low-latency-mic-cleanup"
-version = "0.2.0-beta.2"
+name = "egui-low-latency-mic-effects"
+version = "1.0.0"
 dependencies = [
  "cpal",
  "eframe",

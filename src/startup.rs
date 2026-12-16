@@ -3,7 +3,7 @@
 /// Production HKCU Run subkey.
 pub const RUN_SUBKEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 /// Registry value name for this application.
-pub const VALUE_NAME: &str = "egui-low-latency-mic-cleanup";
+pub const VALUE_NAME: &str = "egui-low-latency-mic-effects";
 
 /// Check if startup with Windows (`--tray`) is currently enabled in the production Run key.
 pub fn is_startup_enabled() -> bool {
@@ -119,3 +119,4 @@ pub fn is_startup_enabled_at_key(_subkey: &str) -> bool {
 pub fn set_startup_enabled_at_key(_subkey: &str, _enabled: bool) -> Result<(), String> {
     Ok(())
 }
+

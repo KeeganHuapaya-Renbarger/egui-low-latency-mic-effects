@@ -6,10 +6,10 @@ use eframe::egui;
 use tray_icon::menu::{Menu, MenuEvent, MenuItem};
 use tray_icon::{Icon as TrayIconImage, MouseButton, TrayIconBuilder, TrayIconEvent};
 
-use egui_low_latency_mic_cleanup::app::{MicCleanupApp, TrayEvent};
-use egui_low_latency_mic_cleanup::audio::WasapiAudioEngine;
-use egui_low_latency_mic_cleanup::config::ConfigManager;
-use egui_low_latency_mic_cleanup::icon::generate_icon_rgba;
+use egui_low_latency_mic_effects::app::{MicCleanupApp, TrayEvent};
+use egui_low_latency_mic_effects::audio::WasapiAudioEngine;
+use egui_low_latency_mic_effects::config::ConfigManager;
+use egui_low_latency_mic_effects::icon::generate_icon_rgba;
 
 fn main() -> eframe::Result<()> {
     let start_in_tray = std::env::args().any(|a| a == "--tray");
@@ -32,7 +32,7 @@ fn main() -> eframe::Result<()> {
         .and_then(|icon| {
             TrayIconBuilder::new()
                 .with_menu(Box::new(tray_menu))
-                .with_tooltip("egui-low-latency-mic-cleanup")
+                .with_tooltip("egui-low-latency-mic-effects")
                 .with_icon(icon)
                 .build()
                 .ok()
@@ -103,7 +103,7 @@ fn main() -> eframe::Result<()> {
     let native_options = build_native_options(viewport);
 
     let res = eframe::run_native(
-        "egui-low-latency-mic-cleanup",
+        "egui-low-latency-mic-effects",
         native_options,
         Box::new(move |cc| {
             if let Ok(mut guard) = ctx_slot.lock() {
@@ -156,3 +156,4 @@ mod tests {
         }
     }
 }
+

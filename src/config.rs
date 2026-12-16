@@ -1,4 +1,4 @@
-//! Single-profile configuration persistence in `%LOCALAPPDATA%\egui-low-latency-mic-cleanup\config.json`.
+//! Single-profile configuration persistence in `%LOCALAPPDATA%\egui-low-latency-mic-effects\config.json`.
 
 use std::path::PathBuf;
 
@@ -42,12 +42,12 @@ impl AppConfig {
         serde_json::from_str(json)
     }
 
-    /// Default configuration file path on Windows (`%LOCALAPPDATA%\egui-low-latency-mic-cleanup\config.json`).
+    /// Default configuration file path on Windows (`%LOCALAPPDATA%\egui-low-latency-mic-effects\config.json`).
     pub fn default_path() -> PathBuf {
         let base = std::env::var_os("LOCALAPPDATA")
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from("."));
-        base.join("egui-low-latency-mic-cleanup").join("config.json")
+        base.join("egui-low-latency-mic-effects").join("config.json")
     }
 }
 
@@ -175,3 +175,4 @@ impl ConfigManager {
         self.active.dsp = DspConfig::default();
     }
 }
+

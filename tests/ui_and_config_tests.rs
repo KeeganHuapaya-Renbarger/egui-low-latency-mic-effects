@@ -3,18 +3,18 @@ use std::sync::{Arc, Mutex};
 use egui_kittest::kittest::Queryable;
 use egui_kittest::Harness;
 
-use egui_low_latency_mic_cleanup::app::{
+use egui_low_latency_mic_effects::app::{
     parse_slider_input, step_meter_ballistics, ActiveTab, MicCleanupApp,
 };
-use egui_low_latency_mic_cleanup::audio::{
+use egui_low_latency_mic_effects::audio::{
     cap_ring_buffer_latency, AudioBackend, AudioDiagnostics, AudioSnapshot, RecorderState,
 };
-use egui_low_latency_mic_cleanup::config::{AppConfig, ConfigManager};
-use egui_low_latency_mic_cleanup::dsp::DspConfig;
-use egui_low_latency_mic_cleanup::fonts::FontGroup;
-use egui_low_latency_mic_cleanup::i18n::{strings_for, Language};
-use egui_low_latency_mic_cleanup::icon::generate_icon_rgba;
-use egui_low_latency_mic_cleanup::startup::{
+use egui_low_latency_mic_effects::config::{AppConfig, ConfigManager};
+use egui_low_latency_mic_effects::dsp::DspConfig;
+use egui_low_latency_mic_effects::fonts::FontGroup;
+use egui_low_latency_mic_effects::i18n::{strings_for, Language};
+use egui_low_latency_mic_effects::icon::generate_icon_rgba;
+use egui_low_latency_mic_effects::startup::{
     is_startup_enabled_at_key, set_startup_enabled_at_key,
 };
 
@@ -480,7 +480,7 @@ fn test_icon_generator_valid_rgba_all_sizes() {
         let non_zero_alpha = rgba.as_chunks::<4>().0.iter().filter(|p| p[3] > 0).count();
         assert!(non_zero_alpha > (size * size / 4) as usize);
     }
-    let ico = egui_low_latency_mic_cleanup::icon::generate_multi_size_ico();
+    let ico = egui_low_latency_mic_effects::icon::generate_multi_size_ico();
     assert!(ico.len() > 1000);
     let ico_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("assets")
@@ -510,7 +510,7 @@ fn test_output_ring_buffer_prevents_standing_backlog_delay() {
 
 #[test]
 fn test_windows_startup_registry_toggle_writes_and_removes_tray_flag() {
-    const TEST_SUBKEY: &str = r"Software\egui-low-latency-mic-cleanup-test\Run";
+    const TEST_SUBKEY: &str = r"Software\egui-low-latency-mic-effects-test\Run";
     let _ = set_startup_enabled_at_key(TEST_SUBKEY, false);
     assert!(!is_startup_enabled_at_key(TEST_SUBKEY));
 
@@ -534,3 +534,4 @@ fn test_tray_cli_flag_boots_hidden_with_monitor_muted() {
         "--tray boot must mute Monitor Output even when live_monitor_enabled is true"
     );
 }
+
