@@ -14,7 +14,8 @@ pub const DEFAULT_BAND_MAX_ATTEN_DB: [f32; 6] = [-14.0, -7.0, -7.0, -8.0, -10.0,
 const HF_BIAS_OFFSETS_DB: [f32; 6] = [0.0, -1.5, -3.0, -5.0, -7.0, -9.0];
 
 /// Configuration for Stage 2 (`BertomExpanderStage`).
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct ExpanderConfig {
     /// 60 Hz High-Pass Filter toggle (default `true`).
     pub hpf_enabled: bool,

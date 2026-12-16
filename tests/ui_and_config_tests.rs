@@ -1,0 +1,259 @@
+use std::sync::{Arc, Mutex};
+
+use egui_kittest::kittest::Queryable;
+use egui_kittest::Harness;
+
+use egui_low_latency_mic_cleanup::app::{ActiveTab, MicCleanupApp};
+use egui_low_latency_mic_cleanup::audio::{
+    AudioBackend, AudioDiagnostics, AudioSnapshot, RecorderState,
+};
+use egui_low_latency_mic_cleanup::config::{AppConfig, ConfigManager};
+use egui_low_latency_mic_cleanup::dsp::DspConfig;
+use egui_low_latency_mic_cleanup::fonts::FontGroup;
+use egui_low_latency_mic_cleanup::i18n::{strings_for, Language};
+
+#[derive(Default)]
+struct MockAudioState {
+    recorder_state: RecorderState,
+    bypass_dsp: bool,
+    last_config: DspConfig,
+    dev_playing: bool,
+    dev_play_processed: bool,
+}
+
+struct MockAudioBackend {
+    state: Arc<Mutex<MockAudioState>>,
+}
+
+impl MockAudioBackend {
+    fn new() -> (Self, Arc<Mutex<MockAudioState>>) {
+        let state = Arc::new(Mutex::new(MockAudioState::default()));
+        (Self { state: Arc::clone(&state) }, state)
+    }
+}
+
+impl AudioBackend for MockAudioBackend {
+    fn list_input_devices(&self) -> Vec<String> {
+        vec!["FIFINE AM8".to_string(), "Default Mic".to_string()]
+    }
+
+    fn list_output_devices(&self) -> Vec<String> {
+        vec!["Hi-Fi Cable Input".to_string(), "CABLE Input".to_string()]
+    }
+
+    fn select_devices(&mut self, _input: Option<&str>, _output: Option<&str>) {}
+
+    fn update_dsp_config(&mut self, config: DspConfig) {
+        if let Ok(mut s) = self.state.lock() {
+            s.last_config = config;
+        }
+    }
+
+    fn set_bypass_dsp(&mut self, bypass: bool) {
+        if let Ok(mut s) = self.state.lock() {
+            s.bypass_dsp = bypass;
+        }
+    }
+
+    fn start_recording_5s(&mut self) {
+        if let Ok(mut s) = self.state.lock() {
+            s.recorder_state = RecorderState::Recording;
+        }
+    }
+
+    fn stop_recorder(&mut self) {
+        if let Ok(mut s) = self.state.lock() {
+            s.recorder_state = RecorderState::Idle;
+        }
+    }
+
+    fn play_recorded_processed(&mut self) {
+        if let Ok(mut s) = self.state.lock() {
+            s.recorder_state = RecorderState::PlayingProcessed;
+        }
+    }
+
+    fn play_recorded_raw(&mut self) {
+        if let Ok(mut s) = self.state.lock() {
+            s.recorder_state = RecorderState::PlayingRaw;
+        }
+    }
+
+    fn play_developer_buffer(&mut self, _samples_48k: Vec<f32>, processed: bool) {
+        if let Ok(mut s) = self.state.lock() {
+            s.dev_playing = true;
+            s.dev_play_processed = processed;
+        }
+    }
+
+    fn stop_developer_playback(&mut self) {
+        if let Ok(mut s) = self.state.lock() {
+            s.dev_playing = false;
+        }
+    }
+
+    fn snapshot(&self) -> AudioSnapshot {
+        let s = self.state.lock().unwrap();
+        let dsp_latency_ms = if s.last_config.denoise.enabled && !s.bypass_dsp {
+            10.0
+        } else {
+            0.0
+        };
+        AudioSnapshot {
+            post_gain_peak_dbfs: -15.0,
+            post_gain_rms_dbfs: -18.0,
+            output_peak_dbfs: -6.0,
+            output_rms_dbfs: -9.0,
+            total_gain_reduction_db: 2.5,
+            recorder_state: s.recorder_state,
+            recorder_progress: 0.4,
+            has_recording: true,
+            diagnostics: AudioDiagnostics {
+                input_sample_rate: 48_000,
+                output_sample_rate: 48_000,
+                input_buffer_frames: 256,
+                output_buffer_frames: 256,
+                input_buffer_ms: 5.33,
+                dsp_latency_ms,
+                output_buffer_ms: 5.33,
+                xrun_count: 0,
+            },
+        }
+    }
+}
+
+#[test]
+fn test_config_roundtrip_and_save_revert_reset() {
+    let default_cfg = AppConfig::default();
+    assert_eq!(default_cfg.window_size, [920.0, 640.0]);
+    assert_eq!(default_cfg.language, Language::English);
+    assert_eq!(default_cfg.dsp, DspConfig::default());
+
+    let json = serde_json::to_string_pretty(&default_cfg).unwrap();
+    let parsed = AppConfig::from_json_str(&json).unwrap();
+    assert_eq!(parsed, default_cfg);
+
+    // Corrupt JSON falls back gracefully
+    assert!(AppConfig::from_json_str("{invalid json").is_err());
+
+    let mut mgr = ConfigManager::from_config(default_cfg.clone());
+    assert!(!mgr.is_dirty());
+
+    mgr.active.dsp.input_gain.gain_db = 22.5;
+    assert!(mgr.is_dirty());
+
+    mgr.revert();
+    assert!(!mgr.is_dirty());
+    assert_eq!(mgr.active.dsp.input_gain.gain_db, 10.0);
+
+    mgr.active.dsp.input_gain.gain_db = 18.0;
+    mgr.mark_saved();
+    assert!(!mgr.is_dirty());
+
+    mgr.reset_to_default();
+    assert!(mgr.is_dirty());
+    assert_eq!(mgr.active.dsp, DspConfig::default());
+}
+
+#[test]
+fn test_i18n_all_29_languages_complete_and_valid() {
+    assert_eq!(Language::ALL.len(), 29);
+
+    for &lang in &Language::ALL {
+        assert!(!lang.native_name().trim().is_empty());
+        let s = strings_for(lang);
+        assert!(!s.tab_simple.trim().is_empty());
+        assert!(!s.tab_developer.trim().is_empty());
+        assert!(!s.save_settings.trim().is_empty());
+        assert!(!s.revert.trim().is_empty());
+        assert!(!s.reset_default.trim().is_empty());
+        assert!(!s.minimize_to_tray.trim().is_empty());
+        assert!(!s.record_5s.trim().is_empty());
+        assert!(!s.play_processed.trim().is_empty());
+        assert!(!s.play_raw.trim().is_empty());
+        assert!(!s.gain_label.trim().is_empty());
+        assert!(!s.noise_reduction_label.trim().is_empty());
+        assert!(!s.ai_isolation_label.trim().is_empty());
+        assert!(!s.compression_label.trim().is_empty());
+        assert!(!s.limiter_label.trim().is_empty());
+    }
+
+    assert_eq!(Language::Japanese.font_group(), FontGroup::Japanese);
+    assert_eq!(Language::Korean.font_group(), FontGroup::Korean);
+    assert_eq!(
+        Language::ChineseSimplified.font_group(),
+        FontGroup::SimplifiedChinese
+    );
+    assert_eq!(
+        Language::ChineseTraditional.font_group(),
+        FontGroup::TraditionalChinese
+    );
+    assert_eq!(
+        Language::English.font_group(),
+        FontGroup::LatinCyrillicGreek
+    );
+}
+
+#[test]
+fn test_egui_headless_tabs_rnnoise_latency_developer_noise_and_recorder() {
+    let (backend, mock_state) = MockAudioBackend::new();
+    let app = MicCleanupApp::new_for_test(Box::new(backend));
+    let mut harness = Harness::new_ui_state(|ui, app| app.render_ui(ui), app);
+
+    // 1. Default tab is Simple, RNNoise is ON (10.0 ms DSP + 10.67 ms buffers = 20.7 ms)
+    harness.run();
+    assert_eq!(harness.state().active_tab, ActiveTab::Simple);
+    assert!(harness.state().config.active.dsp.denoise.enabled);
+    harness.get_by_label("20.7 ms");
+
+    // 2. Toggle AI Voice Isolation OFF -> DSP latency drops to 0.0 ms (10.7 ms total)
+    harness.get_by_label("AI Isolation: ON").click();
+    harness.run();
+    assert!(!harness.state().config.active.dsp.denoise.enabled);
+    harness.get_by_label("10.7 ms");
+
+    // 3. Bottom Mic Check bar: Record (5s) -> Stop, Play Processed, Play Raw
+    harness.get_by_label("Record (5s)").click();
+    harness.run();
+    assert_eq!(
+        mock_state.lock().unwrap().recorder_state,
+        RecorderState::Recording
+    );
+    harness.get_by_label("Stop").click();
+    harness.run();
+    assert_eq!(
+        mock_state.lock().unwrap().recorder_state,
+        RecorderState::Idle
+    );
+
+    harness.get_by_label("Play Processed").click();
+    harness.run();
+    assert_eq!(
+        mock_state.lock().unwrap().recorder_state,
+        RecorderState::PlayingProcessed
+    );
+
+    harness.get_by_label("Play Raw").click();
+    harness.run();
+    assert_eq!(
+        mock_state.lock().unwrap().recorder_state,
+        RecorderState::PlayingRaw
+    );
+
+    // 4. Switch to Developer tab and toggle all 4 synthetic noise sources ON
+    harness.get_by_label("Developer").click();
+    harness.run();
+    assert_eq!(harness.state().active_tab, ActiveTab::Developer);
+
+    harness.get_by_label("PC Fan").click();
+    harness.get_by_label("Freeway Rumble").click();
+    harness.get_by_label("60 Hz Hum + Hiss").click();
+    harness.get_by_label("+18 dB Loud Spike").click();
+    harness.run();
+
+    let noise = &harness.state().dev_noise;
+    assert!(noise.pc_fan);
+    assert!(noise.traffic_rumble);
+    assert!(noise.hum_hiss);
+    assert!(noise.loud_spike);
+}

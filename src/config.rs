@@ -1,0 +1,109 @@
+//! Single-profile configuration persistence in `%LOCALAPPDATA%\egui-low-latency-mic-cleanup\config.json`.
+
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+
+use crate::dsp::DspConfig;
+use crate::i18n::Language;
+
+/// Persisted application configuration.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AppConfig {
+    pub input_device: Option<String>,
+    pub output_device: Option<String>,
+    pub language: Language,
+    pub window_size: [f32; 2],
+    pub dsp: DspConfig,
+}
+
+impl Default for AppConfig {
+    fn default() -> Self {
+        Self {
+            input_device: None,
+            output_device: None,
+            language: Language::English,
+            window_size: [920.0, 640.0],
+            dsp: DspConfig::default(),
+        }
+    }
+}
+
+impl AppConfig {
+    /// Parse from JSON string cleanly without panicking.
+    pub fn from_json_str(json: &str) -> Result<Self, serde_json::Error> {
+        serde_json::from_str(json)
+    }
+
+    /// Default configuration file path on Windows (`%LOCALAPPDATA%\egui-low-latency-mic-cleanup\config.json`).
+    pub fn default_path() -> PathBuf {
+        let base = std::env::var_os("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("."));
+        base.join("egui-low-latency-mic-cleanup").join("config.json")
+    }
+}
+
+/// Manages `saved` vs `active` configuration with Save / Revert / Reset-to-Default transitions.
+pub struct ConfigManager {
+    pub saved: AppConfig,
+    pub active: AppConfig,
+    path: PathBuf,
+}
+
+impl ConfigManager {
+    /// Load configuration from disk, falling back to defaults if missing or unreadable.
+    pub fn load_or_default() -> Self {
+        let path = AppConfig::default_path();
+        let cfg = std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|s| AppConfig::from_json_str(&s).ok())
+            .unwrap_or_default();
+        Self {
+            saved: cfg.clone(),
+            active: cfg,
+            path,
+        }
+    }
+
+    /// Create an in-memory `ConfigManager` (useful for deterministic unit/UI tests).
+    pub fn from_config(config: AppConfig) -> Self {
+        Self {
+            saved: config.clone(),
+            active: config,
+            path: AppConfig::default_path(),
+        }
+    }
+
+    /// True if `active` differs from `saved`.
+    pub fn is_dirty(&self) -> bool {
+        self.active != self.saved
+    }
+
+    /// Persist `active` to disk and update `saved`.
+    pub fn save(&mut self) -> Result<(), String> {
+        if let Some(parent) = self.path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        let json = serde_json::to_string_pretty(&self.active).map_err(|e| e.to_string())?;
+        std::fs::write(&self.path, json).map_err(|e| e.to_string())?;
+        self.saved = self.active.clone();
+        Ok(())
+    }
+
+    /// Mark `active` as saved in memory without disk I/O (used in tests).
+    pub fn mark_saved(&mut self) {
+        self.saved = self.active.clone();
+    }
+
+    /// Discard unsaved edits and restore `saved`.
+    pub fn revert(&mut self) {
+        self.active = self.saved.clone();
+    }
+
+    /// Reset `active` DSP & language/window defaults while preserving selected audio device names if desired.
+    pub fn reset_to_default(&mut self) {
+        self.active.dsp = DspConfig::default();
+    }
+}

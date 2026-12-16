@@ -1,13 +1,20 @@
 [package]
 name = "egui-low-latency-mic-cleanup"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 edition = "2021"
 license = "Apache-2.0"
-description = "Low-latency zero-allocation 5-stage real-time microphone cleanup DSP engine"
+description = "Low-latency zero-allocation 5-stage real-time microphone cleanup DSP engine and desktop app"
 
 [dependencies]
+cpal = "0.18.2"
+eframe = "0.38.1"
+hound = "3.5.1"
 nnnoiseless = "0.5.2"
+ringbuf = "0.6.0"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tray-icon = "0.28.0"
 
 [dev-dependencies]
-hound = "3.5.1"
+egui_kittest = "0.38.1"
 rustfft = "6.4.1"

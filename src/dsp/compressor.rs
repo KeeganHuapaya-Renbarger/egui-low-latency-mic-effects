@@ -5,7 +5,8 @@ use std::f32::consts::PI;
 use super::gain::{db_to_linear, linear_to_dbfs};
 
 /// Configuration for Stage 4 (`KotelnikovCompressorStage`).
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct CompressorConfig {
     /// Sidechain high-pass filter frequency in Hz (`Low Freq Relax`, default `100.0`).
     pub low_freq_relax_hz: f32,

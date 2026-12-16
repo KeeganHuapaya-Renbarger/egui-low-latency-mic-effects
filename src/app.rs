@@ -1,0 +1,819 @@
+//! `eframe` / `egui` desktop UI for `egui-low-latency-mic-cleanup`.
+
+use std::path::PathBuf;
+use std::sync::mpsc::Receiver;
+
+use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke, Vec2};
+
+use crate::audio::{AudioBackend, AudioSnapshot, RecorderState};
+use crate::config::ConfigManager;
+use crate::dsp::expander::ExpanderConfig;
+use crate::dsp::INTERNAL_SAMPLE_RATE;
+use crate::fonts::FontManager;
+use crate::i18n::{strings_for, Language, Strings};
+use crate::noise::{
+    apply_gain_db, generate_electrical_hum_hiss, generate_pc_fan_ac, generate_traffic_rumble,
+    inject_loud_spike,
+};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ActiveTab {
+    Simple,
+    Developer,
+}
+
+/// Interactive synthetic noise mixer state for Developer Mode.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DevNoiseState {
+    pub pc_fan: bool,
+    pub traffic_rumble: bool,
+    pub hum_hiss: bool,
+    pub loud_spike: bool,
+    pub noise_level_db: f32,
+}
+
+impl Default for DevNoiseState {
+    fn default() -> Self {
+        Self {
+            pc_fan: false,
+            traffic_rumble: false,
+            hum_hiss: false,
+            loud_spike: false,
+            noise_level_db: -26.0,
+        }
+    }
+}
+
+/// Tray events forwarded from `tray-icon` to the UI loop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrayEvent {
+    Open,
+    Quit,
+}
+
+/// Main `eframe::App` state.
+pub struct MicCleanupApp {
+    pub config: ConfigManager,
+    pub active_tab: ActiveTab,
+    pub dev_noise: DevNoiseState,
+    audio: Box<dyn AudioBackend>,
+    fonts: FontManager,
+    input_devices: Vec<String>,
+    output_devices: Vec<String>,
+    wav_files: Vec<PathBuf>,
+    selected_wav_idx: usize,
+    dev_input_trim_db: f32,
+    dev_bypass_dsp: bool,
+    tray_rx: Option<Receiver<TrayEvent>>,
+    minimize_requested: bool,
+    quit_requested: bool,
+    status_note: Option<String>,
+}
+
+impl MicCleanupApp {
+    /// Production constructor with WASAPI backend and optional tray event receiver.
+    pub fn new(
+        cc: &eframe::CreationContext<'_>,
+        config: ConfigManager,
+        audio: Box<dyn AudioBackend>,
+        tray_rx: Option<Receiver<TrayEvent>>,
+    ) -> Self {
+        let mut fonts = FontManager::new();
+        fonts.ensure_font_group(&cc.egui_ctx, config.active.language.font_group());
+        cc.egui_ctx.set_visuals(egui::Visuals::dark());
+
+        let input_devices = audio.list_input_devices();
+        let output_devices = audio.list_output_devices();
+        let wav_files = discover_wav_files();
+
+        Self {
+            config,
+            active_tab: ActiveTab::Simple,
+            dev_noise: DevNoiseState::default(),
+            audio,
+            fonts,
+            input_devices,
+            output_devices,
+            wav_files,
+            selected_wav_idx: 0,
+            dev_input_trim_db: 0.0,
+            dev_bypass_dsp: false,
+            tray_rx,
+            minimize_requested: false,
+            quit_requested: false,
+            status_note: None,
+        }
+    }
+
+    /// Deterministic constructor for headless `egui_kittest` UI tests.
+    pub fn new_for_test(audio: Box<dyn AudioBackend>) -> Self {
+        let config = ConfigManager::load_or_default();
+        let input_devices = audio.list_input_devices();
+        let output_devices = audio.list_output_devices();
+        let wav_files = discover_wav_files();
+
+        Self {
+            config,
+            active_tab: ActiveTab::Simple,
+            dev_noise: DevNoiseState::default(),
+            audio,
+            fonts: FontManager::new(),
+            input_devices,
+            output_devices,
+            wav_files,
+            selected_wav_idx: 0,
+            dev_input_trim_db: 0.0,
+            dev_bypass_dsp: false,
+            tray_rx: None,
+            minimize_requested: false,
+            quit_requested: false,
+            status_note: None,
+        }
+    }
+
+    fn sync_dsp_to_audio(&mut self) {
+        self.audio.update_dsp_config(self.config.active.dsp);
+    }
+
+    fn build_dev_mixed_buffer(&self) -> Option<Vec<f32>> {
+        let path = self.wav_files.get(self.selected_wav_idx)?;
+        let (mono, sr) = load_wav_mono_app(path)?;
+        let mut buf = resample_linear_app(&mono, sr, INTERNAL_SAMPLE_RATE);
+        if self.dev_input_trim_db.abs() > 0.01 {
+            buf = apply_gain_db(&buf, self.dev_input_trim_db);
+        }
+
+        let len = buf.len();
+        if self.dev_noise.pc_fan {
+            let n = generate_pc_fan_ac(len, INTERNAL_SAMPLE_RATE, self.dev_noise.noise_level_db, 101);
+            for (s, x) in buf.iter_mut().zip(n.iter()) {
+                *s += *x;
+            }
+        }
+        if self.dev_noise.traffic_rumble {
+            let n = generate_traffic_rumble(len, INTERNAL_SAMPLE_RATE, self.dev_noise.noise_level_db, 202);
+            for (s, x) in buf.iter_mut().zip(n.iter()) {
+                *s += *x;
+            }
+        }
+        if self.dev_noise.hum_hiss {
+            let n = generate_electrical_hum_hiss(len, INTERNAL_SAMPLE_RATE, self.dev_noise.noise_level_db, 303);
+            for (s, x) in buf.iter_mut().zip(n.iter()) {
+                *s += *x;
+            }
+        }
+        if self.dev_noise.loud_spike {
+            inject_loud_spike(&mut buf, INTERNAL_SAMPLE_RATE, 18.0);
+        }
+
+        Some(buf)
+    }
+
+    fn handle_tray_events(&mut self, ctx: &egui::Context) {
+        let mut open = false;
+        let mut quit = false;
+        if let Some(rx) = &self.tray_rx {
+            while let Ok(ev) = rx.try_recv() {
+                match ev {
+                    TrayEvent::Open => open = true,
+                    TrayEvent::Quit => quit = true,
+                }
+            }
+        }
+        if open {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        }
+        if quit {
+            self.quit_requested = true;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+    }
+
+    fn draw_header(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, s: &Strings, snap: &AudioSnapshot) {
+        ui.horizontal_wrapped(|ui| {
+            // Input Mic selector
+            let in_lbl = ui.label(s.input_mic);
+            let cur_in = self
+                .config
+                .active
+                .input_device
+                .clone()
+                .unwrap_or_else(|| "Default".to_string());
+            let mut changed_dev = false;
+            let in_combo = egui::ComboBox::from_id_salt("input_mic_combo")
+                .selected_text(&cur_in)
+                .width(150.0)
+                .show_ui(ui, |ui| {
+                    for dev in &self.input_devices {
+                        let selected = self.config.active.input_device.as_deref() == Some(dev.as_str());
+                        if ui.selectable_label(selected, dev).clicked() {
+                            self.config.active.input_device = Some(dev.clone());
+                            changed_dev = true;
+                        }
+                    }
+                });
+            in_combo.response.labelled_by(in_lbl.id);
+
+            // Output Virtual Cable selector
+            let out_lbl = ui.label(s.output_cable);
+            let cur_out = self
+                .config
+                .active
+                .output_device
+                .clone()
+                .unwrap_or_else(|| "Default".to_string());
+            let out_combo = egui::ComboBox::from_id_salt("output_cable_combo")
+                .selected_text(&cur_out)
+                .width(150.0)
+                .show_ui(ui, |ui| {
+                    for dev in &self.output_devices {
+                        let selected = self.config.active.output_device.as_deref() == Some(dev.as_str());
+                        if ui.selectable_label(selected, dev).clicked() {
+                            self.config.active.output_device = Some(dev.clone());
+                            changed_dev = true;
+                        }
+                    }
+                });
+            out_combo.response.labelled_by(out_lbl.id);
+
+            if changed_dev {
+                self.audio.select_devices(
+                    self.config.active.input_device.as_deref(),
+                    self.config.active.output_device.as_deref(),
+                );
+            }
+
+            // 29-Language dynamic selector
+            let lang_lbl = ui.label(s.language);
+            let lang_resp = egui::ComboBox::from_id_salt("language_combo")
+                .selected_text(self.config.active.language.native_name())
+                .width(130.0)
+                .show_ui(ui, |ui| {
+                    self.fonts.ensure_cjk_for_dropdown(ctx);
+                    for &lang in &Language::ALL {
+                        let selected = self.config.active.language == lang;
+                        if ui.selectable_label(selected, lang.native_name()).clicked() {
+                            self.config.active.language = lang;
+                            self.fonts.ensure_font_group(ctx, lang.font_group());
+                        }
+                    }
+                });
+            if lang_resp.response.labelled_by(lang_lbl.id).clicked() {
+                self.fonts.ensure_cjk_for_dropdown(ctx);
+            }
+        });
+
+        ui.add_space(4.0);
+
+        ui.horizontal(|ui| {
+            // Two Tabs Only: Simple and Developer
+            if ui
+                .selectable_label(self.active_tab == ActiveTab::Simple, s.tab_simple)
+                .clicked()
+            {
+                self.active_tab = ActiveTab::Simple;
+            }
+            if ui
+                .selectable_label(self.active_tab == ActiveTab::Developer, s.tab_developer)
+                .clicked()
+            {
+                self.active_tab = ActiveTab::Developer;
+            }
+
+            ui.separator();
+
+            if ui.button(s.save_settings).clicked() {
+                if let Err(err) = self.config.save() {
+                    self.status_note = Some(err);
+                } else {
+                    self.status_note = None;
+                }
+            }
+            if ui.button(s.revert).clicked() {
+                self.config.revert();
+                self.sync_dsp_to_audio();
+            }
+            if ui.button(s.reset_default).clicked() {
+                self.config.reset_to_default();
+                self.sync_dsp_to_audio();
+            }
+
+            if self.config.is_dirty() {
+                ui.colored_label(Color32::from_rgb(245, 185, 65), s.unsaved_changes);
+            }
+
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button(s.minimize_to_tray).clicked() {
+                    self.minimize_requested = true;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+                }
+                let total_ms = snap.diagnostics.total_latency_ms();
+                ui.label(format!("{total_ms:.1} ms"));
+            });
+        });
+    }
+
+    fn draw_simple_tab(&mut self, ui: &mut egui::Ui, s: &Strings, snap: &AudioSnapshot) {
+        let mut dsp_changed = false;
+
+        // Meter 1: Mic Input Level (Post-Gain) with Ideal Speech Zone (-24 to -12 dBFS) + draggable Noise Threshold
+        ui.group(|ui| {
+            ui.horizontal(|ui| {
+                ui.strong(s.meter_input_title);
+                ui.label(format!("{:.1} dBFS", snap.post_gain_peak_dbfs.max(-60.0)));
+                ui.colored_label(Color32::from_rgb(100, 210, 120), s.ideal_speech_zone);
+            });
+            if draw_input_meter_with_threshold(
+                ui,
+                snap.post_gain_peak_dbfs,
+                &mut self.config.active.dsp.expander.threshold_dbfs,
+            ) {
+                dsp_changed = true;
+            }
+            ui.label(format!(
+                "{}: {:.1} dBFS",
+                s.noise_threshold, self.config.active.dsp.expander.threshold_dbfs
+            ));
+        });
+
+        ui.add_space(6.0);
+
+        // 5 Horizontal Sliders aligned 1-to-1 with DSP chain
+        // 1. Gain (-12.0 to +40.0 dB)
+        ui.group(|ui| {
+            let lbl = ui
+                .horizontal(|ui| {
+                    let l = ui.strong(s.gain_label);
+                    ui.label(format!("{:+.1} dB", self.config.active.dsp.input_gain.gain_db));
+                    l
+                })
+                .inner;
+            let resp = ui
+                .add(
+                    egui::Slider::new(&mut self.config.active.dsp.input_gain.gain_db, -12.0..=40.0)
+                        .show_value(false),
+                )
+                .labelled_by(lbl.id);
+            if resp.changed() {
+                dsp_changed = true;
+            }
+            ui.small(s.gain_hint);
+        });
+
+        // 2. Noise Reduction (0% to 100%, default 65%)
+        ui.group(|ui| {
+            let mut macro_pct = self.config.active.dsp.expander.macro_percent();
+            let lbl = ui
+                .horizontal(|ui| {
+                    let l = ui.strong(s.noise_reduction_label);
+                    ui.label(format!("{:.0}%", macro_pct));
+                    l
+                })
+                .inner;
+            let resp = ui
+                .add(egui::Slider::new(&mut macro_pct, 0.0..=100.0).show_value(false))
+                .labelled_by(lbl.id);
+            if resp.changed() {
+                self.config.active.dsp.expander.threshold_dbfs =
+                    ExpanderConfig::threshold_from_macro_percent(macro_pct);
+                dsp_changed = true;
+            }
+            ui.small(s.noise_reduction_hint);
+        });
+
+        // 3. AI Voice Isolation (0% to 85%, default 60%) + [ON / OFF] toggle + latency badge
+        ui.group(|ui| {
+            let lbl = ui
+                .horizontal(|ui| {
+                    let l = ui.strong(s.ai_isolation_label);
+                    let vad_pct = self.config.active.dsp.denoise.vad_threshold * 100.0;
+                    ui.label(format!("{:.0}%", vad_pct));
+
+                    let on = self.config.active.dsp.denoise.enabled;
+                    let toggle_label = if on {
+                        "AI Isolation: ON"
+                    } else {
+                        "AI Isolation: OFF"
+                    };
+                    if ui.selectable_label(on, toggle_label).clicked() {
+                        self.config.active.dsp.denoise.enabled = !on;
+                        dsp_changed = true;
+                    }
+                    let lat_text = if self.config.active.dsp.denoise.enabled {
+                        "+10.0 ms"
+                    } else {
+                        "0.0 ms"
+                    };
+                    ui.label(lat_text);
+                    l
+                })
+                .inner;
+            let mut vad_pct = self.config.active.dsp.denoise.vad_threshold * 100.0;
+            let resp = ui
+                .add(egui::Slider::new(&mut vad_pct, 0.0..=85.0).show_value(false))
+                .labelled_by(lbl.id);
+            if resp.changed() {
+                self.config.active.dsp.denoise.vad_threshold = (vad_pct / 100.0).clamp(0.0, 0.85);
+                dsp_changed = true;
+            }
+            ui.small(s.ai_isolation_hint);
+        });
+
+        // 4. Compression (1.5:1 to 6.0:1, default 3.0:1)
+        ui.group(|ui| {
+            let lbl = ui
+                .horizontal(|ui| {
+                    let l = ui.strong(s.compression_label);
+                    ui.label(format!("{:.1}:1", self.config.active.dsp.compressor.ratio));
+                    l
+                })
+                .inner;
+            let resp = ui
+                .add(
+                    egui::Slider::new(&mut self.config.active.dsp.compressor.ratio, 1.5..=6.0)
+                        .show_value(false),
+                )
+                .labelled_by(lbl.id);
+            if resp.changed() {
+                dsp_changed = true;
+            }
+            ui.small(s.compression_hint);
+        });
+
+        // 5. Soft Knee & Peak Cap (0.0 to 12.0 dB knee, default 8.0 dB | -1.0 dBFS ceiling)
+        ui.group(|ui| {
+            let lbl = ui
+                .horizontal(|ui| {
+                    let l = ui.strong(s.limiter_label);
+                    ui.label(format!(
+                        "{:.1} dB | {:.1} dBFS",
+                        self.config.active.dsp.limiter.knee_db,
+                        self.config.active.dsp.limiter.ceiling_dbfs
+                    ));
+                    l
+                })
+                .inner;
+            let resp = ui
+                .add(
+                    egui::Slider::new(&mut self.config.active.dsp.limiter.knee_db, 0.0..=12.0)
+                        .show_value(false),
+                )
+                .labelled_by(lbl.id);
+            if resp.changed() {
+                dsp_changed = true;
+            }
+            ui.small(s.limiter_hint);
+        });
+
+        ui.add_space(6.0);
+
+        // Meter 2: Final Processed Output
+        ui.group(|ui| {
+            ui.horizontal(|ui| {
+                ui.strong(s.meter_output_title);
+                ui.label(format!("{:.1} dBFS", snap.output_peak_dbfs.max(-60.0)));
+                ui.colored_label(Color32::from_rgb(100, 210, 120), s.ideal_output_zone);
+                ui.colored_label(Color32::from_rgb(230, 85, 85), s.peak_cap_marker);
+                ui.label(format!("{}: {:.1} dB", s.gain_reduction, snap.total_gain_reduction_db));
+            });
+            draw_output_meter(ui, snap.output_peak_dbfs);
+        });
+
+        if dsp_changed {
+            self.sync_dsp_to_audio();
+        }
+    }
+
+    fn draw_developer_tab(&mut self, ui: &mut egui::Ui, s: &Strings, snap: &AudioSnapshot) {
+        // WAV Test Bench Deck
+        ui.group(|ui| {
+            let bench_lbl = ui.strong(s.dev_wav_bench);
+            ui.horizontal(|ui| {
+                let selected_name = self
+                    .wav_files
+                    .get(self.selected_wav_idx)
+                    .and_then(|p| p.file_name())
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("No WAVs found");
+                let wav_combo = egui::ComboBox::from_id_salt("dev_wav_combo")
+                    .selected_text(selected_name)
+                    .width(340.0)
+                    .show_ui(ui, |ui| {
+                        for (idx, p) in self.wav_files.iter().enumerate() {
+                            let label = p
+                                .file_name()
+                                .and_then(|n| n.to_str())
+                                .unwrap_or("clip.wav");
+                            if ui.selectable_label(self.selected_wav_idx == idx, label).clicked() {
+                                self.selected_wav_idx = idx;
+                            }
+                        }
+                    });
+                wav_combo.response.labelled_by(bench_lbl.id);
+
+                ui.label("Input Trim:");
+                for trim in [0.0_f32, -12.0, -24.0, -36.0] {
+                    let lbl = format!("{:.0} dB", trim);
+                    if ui
+                        .selectable_label((self.dev_input_trim_db - trim).abs() < 0.1, lbl)
+                        .clicked()
+                    {
+                        self.dev_input_trim_db = trim;
+                    }
+                }
+            });
+        });
+
+        ui.add_space(6.0);
+
+        // Synthetic Noise Mixer (individual On/Off toggles)
+        ui.group(|ui| {
+            ui.strong(s.dev_noise_mixer);
+            ui.horizontal(|ui| {
+                ui.toggle_value(&mut self.dev_noise.pc_fan, "PC Fan");
+                ui.toggle_value(&mut self.dev_noise.traffic_rumble, "Freeway Rumble");
+                ui.toggle_value(&mut self.dev_noise.hum_hiss, "60 Hz Hum + Hiss");
+                ui.toggle_value(&mut self.dev_noise.loud_spike, "+18 dB Loud Spike");
+            });
+            ui.add(
+                egui::Slider::new(&mut self.dev_noise.noise_level_db, -48.0..=-10.0)
+                    .text("Noise Level (dBFS)"),
+            );
+        });
+
+        ui.add_space(6.0);
+
+        // Playback & A/B Controls
+        ui.group(|ui| {
+            ui.horizontal(|ui| {
+                if ui.button("Play Processed").clicked() {
+                    if let Some(buf) = self.build_dev_mixed_buffer() {
+                        self.audio.play_developer_buffer(buf, true);
+                    }
+                }
+                if ui.button("Play Raw (Noisy)").clicked() {
+                    if let Some(buf) = self.build_dev_mixed_buffer() {
+                        self.audio.play_developer_buffer(buf, false);
+                    }
+                }
+                if ui.button(s.stop).clicked() {
+                    self.audio.stop_developer_playback();
+                }
+                if ui.toggle_value(&mut self.dev_bypass_dsp, s.dev_bypass_dsp).changed() {
+                    self.audio.set_bypass_dsp(self.dev_bypass_dsp);
+                }
+            });
+        });
+
+        ui.add_space(6.0);
+
+        // Diagnostics Readout
+        ui.group(|ui| {
+            ui.strong(s.dev_diagnostics);
+            let d = snap.diagnostics;
+            ui.label(format!(
+                "Input: {} Hz ({} frames / {:.2} ms) | Output: {} Hz ({} frames / {:.2} ms)",
+                d.input_sample_rate,
+                d.input_buffer_frames,
+                d.input_buffer_ms,
+                d.output_sample_rate,
+                d.output_buffer_frames,
+                d.output_buffer_ms
+            ));
+            ui.label(format!(
+                "DSP Latency: {:.1} ms | Total End-to-End: {:.1} ms | Xruns: {}",
+                d.dsp_latency_ms,
+                d.total_latency_ms(),
+                d.xrun_count
+            ));
+        });
+    }
+
+    fn draw_bottom_bar(&mut self, ui: &mut egui::Ui, s: &Strings, snap: &AudioSnapshot) {
+        ui.horizontal(|ui| {
+            let is_rec = snap.recorder_state == RecorderState::Recording;
+            let rec_label = if is_rec { s.stop } else { s.record_5s };
+            if ui.button(rec_label).clicked() {
+                if is_rec {
+                    self.audio.stop_recorder();
+                } else {
+                    self.audio.start_recording_5s();
+                }
+            }
+
+            let play_enabled = snap.has_recording && !is_rec;
+            if ui
+                .add_enabled(play_enabled, egui::Button::new(s.play_processed))
+                .clicked()
+            {
+                self.audio.play_recorded_processed();
+            }
+            if ui
+                .add_enabled(play_enabled, egui::Button::new(s.play_raw))
+                .clicked()
+            {
+                self.audio.play_recorded_raw();
+            }
+
+            if snap.recorder_state != RecorderState::Idle {
+                ui.add(
+                    egui::ProgressBar::new(snap.recorder_progress.clamp(0.0, 1.0))
+                        .desired_width(220.0)
+                        .show_percentage(),
+                );
+            }
+        });
+    }
+    /// Render the full application UI into `ui` (shared by `eframe::App` and `egui_kittest`).
+    pub fn render_ui(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        self.handle_tray_events(&ctx);
+
+        let snap = self.audio.snapshot();
+        let s = strings_for(self.config.active.language);
+
+        egui::Panel::top("header_bar").show(ui, |ui| {
+            ui.add_space(4.0);
+            self.draw_header(ui, &ctx, &s, &snap);
+            ui.add_space(4.0);
+        });
+
+        egui::Panel::bottom("mic_check_bar").show(ui, |ui| {
+            ui.add_space(4.0);
+            self.draw_bottom_bar(ui, &s, &snap);
+            ui.add_space(4.0);
+        });
+
+        egui::CentralPanel::default().show(ui, |ui| {
+            egui::ScrollArea::vertical().show(ui, |ui| match self.active_tab {
+                ActiveTab::Simple => self.draw_simple_tab(ui, &s, &snap),
+                ActiveTab::Developer => self.draw_developer_tab(ui, &s, &snap),
+            });
+        });
+
+        // Keep meters smooth at ~30 Hz when active
+        ctx.request_repaint_after(std::time::Duration::from_millis(33));
+    }
+}
+
+impl eframe::App for MicCleanupApp {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.render_ui(ui);
+    }
+}
+
+fn db_to_norm(db: f32) -> f32 {
+    ((db.clamp(-60.0, 0.0) + 60.0) / 60.0).clamp(0.0, 1.0)
+}
+
+fn norm_to_db(norm: f32) -> f32 {
+    (norm.clamp(0.0, 1.0) * 60.0) - 60.0
+}
+
+fn draw_input_meter_with_threshold(
+    ui: &mut egui::Ui,
+    peak_dbfs: f32,
+    threshold_dbfs: &mut f32,
+) -> bool {
+    let desired = Vec2::new(ui.available_width(), 22.0);
+    let (rect, resp) = ui.allocate_exact_size(desired, Sense::click_and_drag());
+    let painter = ui.painter_at(rect);
+
+    painter.rect_filled(rect, 4.0, Color32::from_rgb(28, 30, 36));
+
+    // Green Ideal Speech Zone (-24 to -12 dBFS)
+    let x_ideal_l = rect.left() + rect.width() * db_to_norm(-24.0);
+    let x_ideal_r = rect.left() + rect.width() * db_to_norm(-12.0);
+    painter.rect_filled(
+        Rect::from_min_max(Pos2::new(x_ideal_l, rect.top()), Pos2::new(x_ideal_r, rect.bottom())),
+        2.0,
+        Color32::from_rgba_unmultiplied(60, 180, 90, 65),
+    );
+
+    // Live level bar
+    let fill_x = rect.left() + rect.width() * db_to_norm(peak_dbfs);
+    painter.rect_filled(
+        Rect::from_min_max(rect.min, Pos2::new(fill_x, rect.bottom())),
+        3.0,
+        Color32::from_rgb(80, 200, 120),
+    );
+
+    // Draggable Noise Threshold handle
+    let thresh_x = rect.left() + rect.width() * db_to_norm(*threshold_dbfs);
+    painter.line_segment(
+        [Pos2::new(thresh_x, rect.top()), Pos2::new(thresh_x, rect.bottom())],
+        Stroke::new(3.0, Color32::from_rgb(255, 200, 70)),
+    );
+
+    if resp.dragged() || resp.clicked() {
+        if let Some(pos) = resp.interact_pointer_pos() {
+            let norm = (pos.x - rect.left()) / rect.width().max(1.0);
+            *threshold_dbfs = norm_to_db(norm);
+            return true;
+        }
+    }
+    false
+}
+
+fn draw_output_meter(ui: &mut egui::Ui, peak_dbfs: f32) {
+    let desired = Vec2::new(ui.available_width(), 22.0);
+    let (rect, _) = ui.allocate_exact_size(desired, Sense::hover());
+    let painter = ui.painter_at(rect);
+
+    painter.rect_filled(rect, 4.0, Color32::from_rgb(28, 30, 36));
+
+    // Green Ideal Output Zone (-12 to -3 dBFS)
+    let x_ideal_l = rect.left() + rect.width() * db_to_norm(-12.0);
+    let x_ideal_r = rect.left() + rect.width() * db_to_norm(-3.0);
+    painter.rect_filled(
+        Rect::from_min_max(Pos2::new(x_ideal_l, rect.top()), Pos2::new(x_ideal_r, rect.bottom())),
+        2.0,
+        Color32::from_rgba_unmultiplied(60, 180, 90, 65),
+    );
+
+    // Live output level bar
+    let fill_x = rect.left() + rect.width() * db_to_norm(peak_dbfs);
+    painter.rect_filled(
+        Rect::from_min_max(rect.min, Pos2::new(fill_x, rect.bottom())),
+        3.0,
+        Color32::from_rgb(95, 175, 240),
+    );
+
+    // Red -1.0 dBFS Peak Cap marker
+    let cap_x = rect.left() + rect.width() * db_to_norm(-1.0);
+    painter.line_segment(
+        [Pos2::new(cap_x, rect.top()), Pos2::new(cap_x, rect.bottom())],
+        Stroke::new(3.0, Color32::from_rgb(235, 70, 70)),
+    );
+}
+
+fn discover_wav_files() -> Vec<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            candidates.push(dir.join("tests").join("audio"));
+        }
+    }
+    candidates.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests").join("audio"));
+
+    for dir in candidates {
+        if let Ok(entries) = std::fs::read_dir(&dir) {
+            let mut wavs: Vec<PathBuf> = entries
+                .filter_map(|e| e.ok().map(|e| e.path()))
+                .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("wav"))
+                .collect();
+            if !wavs.is_empty() {
+                wavs.sort();
+                return wavs;
+            }
+        }
+    }
+    Vec::new()
+}
+
+fn load_wav_mono_app(path: &PathBuf) -> Option<(Vec<f32>, u32)> {
+    let mut reader = hound::WavReader::open(path).ok()?;
+    let spec = reader.spec();
+    let channels = spec.channels.max(1) as usize;
+
+    let raw: Vec<f32> = match spec.sample_format {
+        hound::SampleFormat::Float => reader.samples::<f32>().filter_map(Result::ok).collect(),
+        hound::SampleFormat::Int => {
+            let max_val = (1i64 << (spec.bits_per_sample - 1)) as f32;
+            reader
+                .samples::<i32>()
+                .filter_map(Result::ok)
+                .map(|s| s as f32 / max_val)
+                .collect()
+        }
+    };
+
+    let mono: Vec<f32> = if channels == 1 {
+        raw
+    } else {
+        raw.chunks_exact(channels)
+            .map(|frame| frame.iter().sum::<f32>() / channels as f32)
+            .collect()
+    };
+
+    Some((mono, spec.sample_rate))
+}
+
+fn resample_linear_app(input: &[f32], from_rate: u32, to_rate: u32) -> Vec<f32> {
+    if from_rate == to_rate || input.is_empty() {
+        return input.to_vec();
+    }
+    let ratio = from_rate as f64 / to_rate as f64;
+    let out_len = ((input.len() as f64) / ratio).round() as usize;
+    let mut out = Vec::with_capacity(out_len);
+    for i in 0..out_len {
+        let pos = i as f64 * ratio;
+        let idx = pos.floor() as usize;
+        let frac = (pos - idx as f64) as f32;
+        let s0 = input[idx.min(input.len() - 1)];
+        let s1 = input[(idx + 1).min(input.len() - 1)];
+        out.push(s0 + (s1 - s0) * frac);
+    }
+    out
+}

@@ -24,7 +24,8 @@ pub const FRAME_SIZE: usize = 480;
 const SCRATCH_CAP: usize = 8192;
 
 /// Combined configuration for all 5 DSP stages.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct DspConfig {
     pub input_gain: InputGainConfig,
     pub expander: ExpanderConfig,

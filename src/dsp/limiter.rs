@@ -3,7 +3,8 @@
 use super::gain::{db_to_linear, linear_to_dbfs};
 
 /// Configuration for Stage 5 (`SoftKneeLimiterStage`).
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct LimiterConfig {
     /// Ceiling in dBFS (default `-1.0`).
     pub ceiling_dbfs: f32,

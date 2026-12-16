@@ -5,7 +5,8 @@ use nnnoiseless::DenoiseState;
 use super::FRAME_SIZE;
 
 /// Configuration for Stage 3 (`RnNoiseStage`).
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct RnNoiseConfig {
     /// Enable/disable toggle (default `true`). When `false`, bypasses with `0.0 ms` latency.
     pub enabled: bool,
