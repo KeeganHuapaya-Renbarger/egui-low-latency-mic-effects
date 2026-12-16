@@ -1,0 +1,442 @@
+mod noise_gen;
+
+use std::f32::consts::PI;
+use std::path::{Path, PathBuf};
+
+use egui_low_latency_mic_cleanup::dsp::{
+    DspConfig, DspPipeline, DspTelemetry, FRAME_SIZE, INTERNAL_SAMPLE_RATE,
+};
+use hound::WavReader;
+use noise_gen::{
+    apply_gain_db, db_to_linear, generate_electrical_hum_hiss, generate_pc_fan_ac,
+    generate_traffic_rumble, inject_loud_spike,
+};
+use rustfft::{num_complex::Complex, FftPlanner};
+
+/// Load a WAV file as mono f32 normalized to [-1.0, 1.0], returning (samples, sample_rate).
+fn load_wav_mono(path: &Path) -> (Vec<f32>, u32) {
+    let mut reader = WavReader::open(path).expect("failed to open wav");
+    let spec = reader.spec();
+    let channels = spec.channels as usize;
+
+    let raw: Vec<f32> = match spec.sample_format {
+        hound::SampleFormat::Float => reader.samples::<f32>().map(|s| s.unwrap()).collect(),
+        hound::SampleFormat::Int => {
+            let max_val = (1i64 << (spec.bits_per_sample - 1)) as f32;
+            reader
+                .samples::<i32>()
+                .map(|s| s.unwrap() as f32 / max_val)
+                .collect()
+        }
+    };
+
+    let mono: Vec<f32> = if channels == 1 {
+        raw
+    } else {
+        raw.chunks_exact(channels)
+            .map(|frame| frame.iter().sum::<f32>() / channels as f32)
+            .collect()
+    };
+
+    (mono, spec.sample_rate)
+}
+
+/// Simple linear resampler for test fixture loading (not the production audio-thread resampler).
+fn resample_linear_test(input: &[f32], from_rate: u32, to_rate: u32) -> Vec<f32> {
+    if from_rate == to_rate || input.is_empty() {
+        return input.to_vec();
+    }
+    let ratio = from_rate as f64 / to_rate as f64;
+    let out_len = ((input.len() as f64) / ratio).round() as usize;
+    let mut out = Vec::with_capacity(out_len);
+    for i in 0..out_len {
+        let pos = i as f64 * ratio;
+        let idx = pos.floor() as usize;
+        let frac = (pos - idx as f64) as f32;
+        let s0 = input[idx.min(input.len() - 1)];
+        let s1 = input[(idx + 1).min(input.len() - 1)];
+        out.push(s0 + (s1 - s0) * frac);
+    }
+    out
+}
+
+fn collect_wav_paths() -> Vec<PathBuf> {
+    let audio_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join("audio");
+    let mut paths: Vec<PathBuf> = std::fs::read_dir(&audio_dir)
+        .expect("tests/audio directory missing")
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("wav"))
+        .collect();
+    paths.sort();
+    assert_eq!(paths.len(), 41, "expected all 41 Kokoro WAV files");
+    paths
+}
+
+fn hz_to_mel(hz: f32) -> f32 {
+    2595.0 * (1.0 + hz / 700.0).log10()
+}
+
+fn mel_to_hz(mel: f32) -> f32 {
+    700.0 * (10.0_f32.powf(mel / 2595.0) - 1.0)
+}
+
+/// Compute 80-bin Log-Mel spectrogram (20-7600 Hz, 25 ms window, 10 ms hop) at 48 kHz.
+fn compute_log_mel_80(samples: &[f32], sample_rate: u32) -> Vec<[f32; 80]> {
+    let win_len = (sample_rate as usize * 25) / 1000; // 1200 @ 48 kHz
+    let hop_len = (sample_rate as usize * 10) / 1000; // 480 @ 48 kHz
+    let fft_size = win_len.next_power_of_two(); // 2048 @ 48 kHz
+    let num_bins = fft_size / 2 + 1;
+
+    let mut planner = FftPlanner::<f32>::new();
+    let fft = planner.plan_fft_forward(fft_size);
+
+    let hann: Vec<f32> = (0..win_len)
+        .map(|i| 0.5 * (1.0 - (2.0 * PI * i as f32 / (win_len - 1) as f32).cos()))
+        .collect();
+
+    // Build 80 triangular Mel filterbanks from 20 Hz to 7600 Hz
+    let mel_min = hz_to_mel(20.0);
+    let mel_max = hz_to_mel(7600.0);
+    let mut bin_points = [0.0_f32; 82];
+    for (i, bp) in bin_points.iter_mut().enumerate() {
+        let mel = mel_min + (mel_max - mel_min) * (i as f32 / 81.0);
+        let hz = mel_to_hz(mel);
+        *bp = (hz * fft_size as f32) / sample_rate as f32;
+    }
+
+    let mut frames = Vec::new();
+    let mut fft_buf = vec![Complex::new(0.0, 0.0); fft_size];
+
+    let mut start = 0;
+    while start + win_len <= samples.len() {
+        for (i, c) in fft_buf.iter_mut().enumerate() {
+            let val = if i < win_len {
+                samples[start + i] * hann[i]
+            } else {
+                0.0
+            };
+            *c = Complex::new(val, 0.0);
+        }
+        fft.process(&mut fft_buf);
+
+        let mut mel_frame = [0.0_f32; 80];
+        for m in 0..80 {
+            let left = bin_points[m];
+            let center = bin_points[m + 1];
+            let right = bin_points[m + 2];
+            let k_start = (left.floor() as usize).clamp(0, num_bins - 1);
+            let k_end = (right.ceil() as usize).clamp(0, num_bins - 1);
+
+            let mut energy = 0.0_f32;
+            for (k, bin) in fft_buf.iter().enumerate().take(k_end + 1).skip(k_start) {
+                let kf = k as f32;
+                let weight = if kf >= left && kf <= center {
+                    (kf - left) / (center - left).max(1e-6)
+                } else if kf > center && kf <= right {
+                    (right - kf) / (right - center).max(1e-6)
+                } else {
+                    0.0
+                };
+                if weight > 0.0 {
+                    let power = bin.re * bin.re + bin.im * bin.im;
+                    energy += power * weight;
+                }
+            }
+            mel_frame[m] = energy.max(1e-6).ln();
+        }
+        frames.push(mel_frame);
+        start += hop_len;
+    }
+
+    frames
+}
+
+/// RMS-normalized L1 Log-Mel spectral distance between two equal-rate signals.
+fn log_mel_distance(a: &[f32], b: &[f32], sample_rate: u32) -> f32 {
+    let mut a_norm = a.to_vec();
+    let mut b_norm = b.to_vec();
+    noise_gen::normalize_rms_dbfs(&mut a_norm, -20.0);
+    noise_gen::normalize_rms_dbfs(&mut b_norm, -20.0);
+
+    let spec_a = compute_log_mel_80(&a_norm, sample_rate);
+    let spec_b = compute_log_mel_80(&b_norm, sample_rate);
+    let n = spec_a.len().min(spec_b.len());
+    assert!(n > 0, "empty spectrogram");
+
+    let mut total_diff = 0.0_f32;
+    for i in 0..n {
+        for m in 0..80 {
+            total_diff += (spec_a[i][m] - spec_b[i][m]).abs();
+        }
+    }
+    total_diff / (n * 80) as f32
+}
+
+fn rms_dbfs(samples: &[f32]) -> f32 {
+    if samples.is_empty() {
+        return -120.0;
+    }
+    let sum_sq: f64 = samples.iter().map(|&s| (s as f64) * (s as f64)).sum();
+    let rms = (sum_sq / samples.len() as f64).sqrt() as f32;
+    20.0 * rms.max(1e-10).log10()
+}
+
+fn peak_linear(samples: &[f32]) -> f32 {
+    samples.iter().map(|s| s.abs()).fold(0.0_f32, f32::max)
+}
+
+#[test]
+fn test_multilingual_log_mel_convergence_all_41_voices() {
+    let paths = collect_wav_paths();
+    let mut improved_count = 0usize;
+    let mut sum_raw = 0.0_f32;
+    let mut sum_proc = 0.0_f32;
+
+    for (idx, path) in paths.iter().enumerate() {
+        let (mono, sr) = load_wav_mono(path);
+        let mut clean_48k = resample_linear_test(&mono, sr, INTERNAL_SAMPLE_RATE);
+        // Scale to realistic raw mic speech level (-26 dBFS -> -16 dBFS post +10 dB gain, Ideal Speech Zone)
+        noise_gen::normalize_rms_dbfs(&mut clean_48k, -26.0);
+
+        // Rotate across all 3 continuous noise profiles at -26 dBFS
+        let noise = match idx % 3 {
+            0 => generate_pc_fan_ac(clean_48k.len(), INTERNAL_SAMPLE_RATE, -26.0, 100 + idx as u64),
+            1 => generate_traffic_rumble(clean_48k.len(), INTERNAL_SAMPLE_RATE, -26.0, 200 + idx as u64),
+            _ => generate_electrical_hum_hiss(clean_48k.len(), INTERNAL_SAMPLE_RATE, -26.0, 300 + idx as u64),
+        };
+
+        let noisy: Vec<f32> = clean_48k.iter().zip(noise.iter()).map(|(s, n)| s + n).collect();
+
+        let mut pipeline = DspPipeline::new(
+            INTERNAL_SAMPLE_RATE,
+            INTERNAL_SAMPLE_RATE,
+            DspConfig::default(),
+        );
+        let mut processed = vec![0.0_f32; noisy.len()];
+        for (in_chunk, out_chunk) in noisy.chunks(FRAME_SIZE).zip(processed.chunks_mut(FRAME_SIZE)) {
+            pipeline.process_block(in_chunk, out_chunk);
+        }
+
+        let mut clean_pipeline = DspPipeline::new(
+            INTERNAL_SAMPLE_RATE,
+            INTERNAL_SAMPLE_RATE,
+            DspConfig::default(),
+        );
+        let mut proc_clean = vec![0.0_f32; clean_48k.len()];
+        for (in_chunk, out_chunk) in clean_48k.chunks(FRAME_SIZE).zip(proc_clean.chunks_mut(FRAME_SIZE)) {
+            clean_pipeline.process_block(in_chunk, out_chunk);
+        }
+
+        // Align 480-sample (10 ms) RNNoise frame latency
+        let latency = pipeline.latency_samples();
+        let proc_aligned = &processed[latency..];
+        let proc_clean_aligned = &proc_clean[latency..];
+        let clean_aligned = &clean_48k[..clean_48k.len() - latency];
+        let noisy_aligned = &noisy[..noisy.len() - latency];
+
+        let raw_dist = log_mel_distance(noisy_aligned, clean_aligned, INTERNAL_SAMPLE_RATE);
+        let proc_dist = log_mel_distance(proc_aligned, proc_clean_aligned, INTERNAL_SAMPLE_RATE);
+
+        sum_raw += raw_dist;
+        sum_proc += proc_dist;
+
+        if proc_dist < raw_dist {
+            improved_count += 1;
+        }
+        assert!(
+            proc_dist < raw_dist,
+            "File {:?}: expected Log-Mel improvement (raw={:.4}, proc={:.4})",
+            path.file_name().unwrap(),
+            raw_dist,
+            proc_dist
+        );
+    }
+
+    let avg_raw = sum_raw / paths.len() as f32;
+    let avg_proc = sum_proc / paths.len() as f32;
+    assert_eq!(improved_count, 41, "all 41 voices must show Log-Mel improvement");
+    assert!(
+        avg_proc < avg_raw * 0.80,
+        "Expected >= 20% average Log-Mel spectral convergence improvement across 41 voices (avg_raw={:.4}, avg_proc={:.4})",
+        avg_raw,
+        avg_proc
+    );
+}
+
+#[test]
+fn test_input_gain_smoothing_and_expander_macro() {
+    use egui_low_latency_mic_cleanup::dsp::expander::ExpanderConfig;
+    use egui_low_latency_mic_cleanup::dsp::gain::{InputGainConfig, InputGainStage};
+
+    assert!((ExpanderConfig::threshold_from_macro_percent(65.0) - (-25.0)).abs() < 1e-4);
+
+    let mut gain = InputGainStage::new(INTERNAL_SAMPLE_RATE, InputGainConfig { gain_db: 0.0 });
+    gain.set_config(InputGainConfig { gain_db: 20.0 });
+
+    // 10 ms buffer of constant 0.1 should ramp smoothly over ~5 ms (240 samples) rather than jumping to 1.0
+    let mut buf = vec![0.1_f32; FRAME_SIZE];
+    gain.process_in_place(&mut buf);
+    assert!(buf[0] < 0.15, "first sample must ramp smoothly, got {}", buf[0]);
+    assert!((buf[FRAME_SIZE - 1] - 1.0).abs() < 0.01, "end of 10 ms buffer must reach +20 dB target");
+}
+
+#[test]
+fn test_silence_floor_suppression_at_least_25_db() {
+    // 1.5 seconds of silence + -26 dBFS noise
+    let len = INTERNAL_SAMPLE_RATE as usize * 3 / 2;
+    let profiles = [
+        generate_pc_fan_ac(len, INTERNAL_SAMPLE_RATE, -26.0, 11),
+        generate_traffic_rumble(len, INTERNAL_SAMPLE_RATE, -26.0, 22),
+        generate_electrical_hum_hiss(len, INTERNAL_SAMPLE_RATE, -26.0, 33),
+    ];
+
+    for (idx, noise) in profiles.iter().enumerate() {
+        let mut pipeline = DspPipeline::new(
+            INTERNAL_SAMPLE_RATE,
+            INTERNAL_SAMPLE_RATE,
+            DspConfig::default(),
+        );
+        let mut processed = vec![0.0_f32; len];
+        for (in_c, out_c) in noise.chunks(FRAME_SIZE).zip(processed.chunks_mut(FRAME_SIZE)) {
+            pipeline.process_block(in_c, out_c);
+        }
+
+        // Measure steady-state tail (after 300 ms grace/settling)
+        let settle = INTERNAL_SAMPLE_RATE as usize / 2;
+        let input_db = rms_dbfs(&noise[settle..]);
+        let output_db = rms_dbfs(&processed[settle..]);
+        let suppression = input_db - output_db;
+
+        assert!(
+            suppression >= 25.0,
+            "Profile {}: expected >= 25 dB silence floor suppression, got {:.2} dB (in={:.2}, out={:.2})",
+            idx,
+            suppression,
+            input_db,
+            output_db
+        );
+    }
+}
+
+#[test]
+fn test_quiet_mic_intelligibility_and_gain_compensation() {
+    let paths = collect_wav_paths();
+    let (mono, sr) = load_wav_mono(&paths[2]); // Bella English clip
+    let clean_48k = resample_linear_test(&mono, sr, INTERNAL_SAMPLE_RATE);
+
+    for (atten_db, comp_gain_db) in [(-12.0_f32, 16.0_f32), (-24.0, 24.0), (-36.0, 34.0)] {
+        let quiet_speech = apply_gain_db(&clean_48k, atten_db);
+        let mut cfg = DspConfig::default();
+        cfg.input_gain.gain_db = comp_gain_db;
+
+        let mut pipeline = DspPipeline::new(INTERNAL_SAMPLE_RATE, INTERNAL_SAMPLE_RATE, cfg);
+        let mut processed = vec![0.0_f32; quiet_speech.len()];
+        for (in_c, out_c) in quiet_speech.chunks(FRAME_SIZE).zip(processed.chunks_mut(FRAME_SIZE)) {
+            pipeline.process_block(in_c, out_c);
+        }
+
+        let latency = pipeline.latency_samples();
+        let proc_aligned = &processed[latency..];
+        let clean_aligned = &clean_48k[..clean_48k.len() - latency];
+
+        let out_rms = rms_dbfs(proc_aligned);
+        let dist = log_mel_distance(proc_aligned, clean_aligned, INTERNAL_SAMPLE_RATE);
+
+        assert!(
+            out_rms > -24.0,
+            "Quiet mic ({} dB) with +{} dB gain should produce healthy speech level, got {:.2} dBFS",
+            atten_db,
+            comp_gain_db,
+            out_rms
+        );
+        assert!(
+            dist < 2.5,
+            "Quiet mic ({} dB) speech formants should survive without syllable chopping, Log-Mel dist={:.3}",
+            atten_db,
+            dist
+        );
+    }
+}
+
+#[test]
+fn test_brickwall_safety_ceiling_on_loud_spikes() {
+    let paths = collect_wav_paths();
+    let (mono, sr) = load_wav_mono(&paths[15]); // George English clip
+    let mut hot_speech = resample_linear_test(&mono, sr, INTERNAL_SAMPLE_RATE);
+    inject_loud_spike(&mut hot_speech, INTERNAL_SAMPLE_RATE, 18.0);
+
+    let mut pipeline = DspPipeline::new(
+        INTERNAL_SAMPLE_RATE,
+        INTERNAL_SAMPLE_RATE,
+        DspConfig::default(),
+    );
+    let mut processed = vec![0.0_f32; hot_speech.len()];
+    for (in_c, out_c) in hot_speech.chunks(FRAME_SIZE).zip(processed.chunks_mut(FRAME_SIZE)) {
+        pipeline.process_block(in_c, out_c);
+    }
+
+    let max_peak = peak_linear(&processed);
+    let ceiling_linear = db_to_linear(-1.0); // ~0.89125
+    assert!(
+        max_peak <= 0.8913,
+        "Output peak {:.5} exceeded -1.0 dBFS ceiling ({:.5})",
+        max_peak,
+        ceiling_linear
+    );
+}
+
+#[test]
+fn test_sample_rate_matrix_and_mismatched_rates() {
+    let rates = [16_000_u32, 44_100, 48_000, 96_000];
+    let paths = collect_wav_paths();
+    let (mono, sr) = load_wav_mono(&paths[0]);
+
+    for &in_rate in &rates {
+        let input = resample_linear_test(&mono, sr, in_rate);
+        for &out_rate in &rates {
+            let mut pipeline = DspPipeline::new(in_rate, out_rate, DspConfig::default());
+            let mut total_out = 0usize;
+            let block_in = (in_rate as usize / 100).max(16); // 10 ms chunks
+            let mut out_scratch = vec![0.0_f32; (out_rate as usize / 10) + 128];
+
+            for chunk in input.chunks(block_in) {
+                let n = pipeline.process_resampled(chunk, &mut out_scratch);
+                total_out += n;
+                for &s in &out_scratch[..n] {
+                    assert!(s.is_finite(), "Non-finite sample at {} -> {}", in_rate, out_rate);
+                    assert!(s.abs() <= 0.8913, "Ceiling exceeded at {} -> {}", in_rate, out_rate);
+                }
+            }
+
+            let expected_out = (input.len() as f64 * out_rate as f64 / in_rate as f64).round() as usize;
+            let drift = (total_out as isize - expected_out as isize).unsigned_abs();
+            assert!(
+                drift <= (out_rate as usize / 20), // within 50 ms buffering tolerance
+                "Excessive length drift at {} -> {}: got {}, expected ~{}",
+                in_rate,
+                out_rate,
+                total_out,
+                expected_out
+            );
+        }
+    }
+}
+
+#[test]
+fn test_rnnoise_bypass_is_zero_latency_and_telemetry_updates() {
+    let mut cfg = DspConfig::default();
+    cfg.denoise.enabled = false;
+    let mut pipeline = DspPipeline::new(INTERNAL_SAMPLE_RATE, INTERNAL_SAMPLE_RATE, cfg);
+    assert_eq!(pipeline.latency_samples(), 0);
+
+    let input: Vec<f32> = (0..FRAME_SIZE)
+        .map(|i| 0.1 * (2.0 * PI * 440.0 * i as f32 / INTERNAL_SAMPLE_RATE as f32).sin())
+        .collect();
+    let mut output = vec![0.0_f32; FRAME_SIZE];
+    pipeline.process_block(&input, &mut output);
+
+    let snap = pipeline.telemetry().snapshot();
+    assert!(snap.post_gain_peak_dbfs > -30.0);
+    assert!(snap.output_peak_dbfs <= -0.99);
+    let _: &DspTelemetry = pipeline.telemetry();
+}
