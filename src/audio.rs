@@ -37,16 +37,20 @@ impl RecorderState {
 }
 
 /// Live audio hardware and latency diagnostics.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct AudioDiagnostics {
+    pub input_device_name: String,
+    pub output_device_name: String,
     pub input_sample_rate: u32,
     pub output_sample_rate: u32,
+    pub input_bit_depth: u16,
+    pub output_bit_depth: u16,
     pub input_buffer_frames: u32,
     pub output_buffer_frames: u32,
     pub input_buffer_ms: f32,
     pub dsp_latency_ms: f32,
     pub output_buffer_ms: f32,
-    pub xrun_count: u64,
+    pub stream_healthy: bool,
 }
 
 impl AudioDiagnostics {
@@ -56,7 +60,7 @@ impl AudioDiagnostics {
 }
 
 /// Non-blocking snapshot of audio levels, recorder progress, and diagnostics.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct AudioSnapshot {
     pub post_gain_peak_dbfs: f32,
     pub post_gain_rms_dbfs: f32,
@@ -133,7 +137,6 @@ struct SharedTelemetry {
     has_recording: AtomicBool,
     recorded_len: AtomicU64,
     dsp_latency_bits: AtomicU32,
-    xrun_count: AtomicU64,
 }
 
 impl SharedTelemetry {
@@ -152,7 +155,6 @@ impl SharedTelemetry {
             has_recording: AtomicBool::new(false),
             recorded_len: AtomicU64::new(0),
             dsp_latency_bits: AtomicU32::new(10.0_f32.to_bits()),
-            xrun_count: AtomicU64::new(0),
         }
     }
 }
@@ -213,6 +215,27 @@ impl WasapiAudioEngine {
         self.host.default_input_device()
     }
 
+    fn find_virtual_cable_or_default(&self, name: Option<&str>) -> Option<cpal::Device> {
+        if let Some(target) = name {
+            if let Ok(mut devs) = self.host.output_devices() {
+                if let Some(d) = devs.find(|d| device_name(d).as_deref() == Some(target)) {
+                    return Some(d);
+                }
+            }
+        } else if let Ok(devs) = self.host.output_devices() {
+            // Prefer detected virtual audio cable on first launch
+            for d in devs {
+                if let Some(n) = device_name(&d) {
+                    let lower = n.to_lowercase();
+                    if lower.contains("hi-fi cable input") || lower.contains("cable input") {
+                        return Some(d);
+                    }
+                }
+            }
+        }
+        self.host.default_output_device()
+    }
+
     fn find_output_device(&self, name: Option<&str>) -> Option<cpal::Device> {
         if let Some(target) = name {
             if let Ok(mut devs) = self.host.output_devices() {
@@ -268,7 +291,7 @@ impl AudioBackend for WasapiAudioEngine {
         let Some(in_dev) = self.find_input_device(input) else {
             return;
         };
-        let Some(out_dev) = self.find_output_device(output) else {
+        let Some(out_dev) = self.find_virtual_cable_or_default(output) else {
             return;
         };
         let mon_dev = self.find_output_device(monitor);
@@ -300,8 +323,12 @@ impl AudioBackend for WasapiAudioEngine {
         };
 
         self.diagnostics = AudioDiagnostics {
+            input_device_name: device_name(&in_dev).unwrap_or_else(|| "Default".to_string()),
+            output_device_name: device_name(&out_dev).unwrap_or_else(|| "Default".to_string()),
             input_sample_rate: in_rate,
             output_sample_rate: out_rate,
+            input_bit_depth: sample_format_bits(in_def.sample_format()),
+            output_bit_depth: sample_format_bits(out_def.sample_format()),
             input_buffer_frames: in_frames,
             output_buffer_frames: out_frames,
             input_buffer_ms: (in_frames as f32 / in_rate as f32) * 1000.0,
@@ -311,7 +338,7 @@ impl AudioBackend for WasapiAudioEngine {
                 0.0
             },
             output_buffer_ms: (out_frames as f32 / out_rate as f32) * 1000.0,
-            xrun_count: 0,
+            stream_healthy: true,
         };
 
         let (audio_prod, mut audio_cons) = HeapRb::<f32>::new(RING_CAP).split();
@@ -327,14 +354,12 @@ impl AudioBackend for WasapiAudioEngine {
         self.dev_prod = Some(dev_prod);
         self.rec_prod = Some(rec_prod);
 
-        let telem_in = Arc::clone(&self.telemetry);
         let input_stream = build_input_for_format(
             &in_dev,
             in_def.sample_format(),
             in_cfg,
             in_channels,
             audio_prod,
-            telem_in,
         );
 
         // Virtual Cable Output stream: continuous low-latency processed mic audio ONLY
@@ -755,8 +780,8 @@ impl AudioBackend for WasapiAudioEngine {
     }
 
     fn snapshot(&self) -> AudioSnapshot {
-        let mut diag = self.diagnostics;
-        diag.xrun_count = self.telemetry.xrun_count.load(Ordering::Relaxed);
+        let mut diag = self.diagnostics.clone();
+        diag.stream_healthy = self.input_stream.is_some() && self.output_stream.is_some();
         AudioSnapshot {
             post_gain_peak_dbfs: f32::from_bits(
                 self.telemetry.post_gain_peak_bits.load(Ordering::Relaxed),
@@ -795,6 +820,15 @@ impl AudioBackend for WasapiAudioEngine {
     }
 }
 
+fn sample_format_bits(fmt: SampleFormat) -> u16 {
+    match fmt {
+        SampleFormat::I16 => 16,
+        SampleFormat::I24 => 24,
+        SampleFormat::I32 | SampleFormat::F32 => 32,
+        _ => 16,
+    }
+}
+
 fn device_name(dev: &cpal::Device) -> Option<String> {
     dev.description().ok().map(|d| d.name().to_string())
 }
@@ -805,14 +839,13 @@ fn build_input_for_format(
     cfg: StreamConfig,
     channels: usize,
     mut prod: ringbuf::HeapProd<f32>,
-    telem: Arc<SharedTelemetry>,
 ) -> Option<Stream> {
     match fmt {
         SampleFormat::F32 => dev
             .build_input_stream(
                 cfg,
                 move |data: &[f32], _| {
-                    push_mono_samples(data, channels, &mut prod, &telem, |s| s);
+                    push_mono_samples(data, channels, &mut prod, |s| s);
                 },
                 |_| {},
                 None,
@@ -822,7 +855,7 @@ fn build_input_for_format(
             .build_input_stream(
                 cfg,
                 move |data: &[i16], _| {
-                    push_mono_samples(data, channels, &mut prod, &telem, |s| s.to_sample::<f32>());
+                    push_mono_samples(data, channels, &mut prod, |s| s.to_sample::<f32>());
                 },
                 |_| {},
                 None,
@@ -832,7 +865,7 @@ fn build_input_for_format(
             .build_input_stream(
                 cfg,
                 move |data: &[cpal::I24], _| {
-                    push_mono_samples(data, channels, &mut prod, &telem, |s| s.to_sample::<f32>());
+                    push_mono_samples(data, channels, &mut prod, |s| s.to_sample::<f32>());
                 },
                 |_| {},
                 None,
@@ -842,7 +875,7 @@ fn build_input_for_format(
             .build_input_stream(
                 cfg,
                 move |data: &[i32], _| {
-                    push_mono_samples(data, channels, &mut prod, &telem, |s| s.to_sample::<f32>());
+                    push_mono_samples(data, channels, &mut prod, |s| s.to_sample::<f32>());
                 },
                 |_| {},
                 None,
@@ -921,7 +954,6 @@ fn push_mono_samples<T: SizedSample, F: Fn(T) -> f32>(
     data: &[T],
     channels: usize,
     prod: &mut ringbuf::HeapProd<f32>,
-    telem: &SharedTelemetry,
     to_f32: F,
 ) {
     let ch = channels.max(1);
@@ -931,7 +963,6 @@ fn push_mono_samples<T: SizedSample, F: Fn(T) -> f32>(
             sum += to_f32(s);
         }
         if prod.try_push(sum / frame.len().max(1) as f32).is_err() {
-            telem.xrun_count.fetch_add(1, Ordering::Relaxed);
             break;
         }
     }

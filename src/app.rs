@@ -81,6 +81,14 @@ pub fn perceptual_noise_offset_db(percent: f32) -> f32 {
     }
 }
 
+/// Smooth broadcast meter ballistics: ~5 ms fast attack, ~280 ms smooth exponential decay.
+pub fn step_meter_ballistics(current_db: f32, target_db: f32, dt_sec: f32) -> f32 {
+    let dt = dt_sec.clamp(0.001, 0.25);
+    let tau = if target_db >= current_db { 0.005 } else { 0.280 };
+    let alpha = 1.0 - (-dt / tau).exp();
+    current_db + alpha * (target_db - current_db)
+}
+
 /// Main `eframe::App` state.
 pub struct MicCleanupApp {
     pub config: ConfigManager,
@@ -101,6 +109,8 @@ pub struct MicCleanupApp {
     status_note: Option<String>,
     editing_slider: Option<EditableSlider>,
     edit_buf: String,
+    display_in_peak_db: f32,
+    display_out_peak_db: f32,
 }
 
 impl MicCleanupApp {
@@ -115,7 +125,11 @@ impl MicCleanupApp {
         fonts.ensure_font_group(&cc.egui_ctx, config.active.language.font_group());
         cc.egui_ctx.set_visuals(egui::Visuals::dark());
 
-        audio.set_live_monitor(config.active.live_monitor_enabled);
+        audio.set_live_monitor(
+            config.active.live_monitor_enabled
+                && !(config.active.output_device.is_some()
+                    && config.active.output_device == config.active.monitor_device),
+        );
         let input_devices = audio.list_input_devices();
         let output_devices = audio.list_output_devices();
         let wav_files = discover_wav_files();
@@ -141,6 +155,8 @@ impl MicCleanupApp {
             status_note: None,
             editing_slider: None,
             edit_buf: String::new(),
+            display_in_peak_db: -60.0,
+            display_out_peak_db: -60.0,
         }
     }
 
@@ -173,7 +189,20 @@ impl MicCleanupApp {
             status_note: None,
             editing_slider: None,
             edit_buf: String::new(),
+            display_in_peak_db: -60.0,
+            display_out_peak_db: -60.0,
         }
+    }
+
+    fn has_duplicate_output(&self) -> bool {
+        self.config.active.output_device.is_some()
+            && self.config.active.output_device == self.config.active.monitor_device
+    }
+
+    fn effective_monitor_enabled(&self) -> bool {
+        self.config.active.live_monitor_enabled
+            && !self.is_hidden_in_tray
+            && !self.has_duplicate_output()
     }
 
     fn sync_dsp_to_audio(&mut self) {
@@ -234,8 +263,7 @@ impl MicCleanupApp {
 
     fn restore_from_tray(&mut self, ctx: &egui::Context) {
         self.is_hidden_in_tray = false;
-        self.audio
-            .set_live_monitor(self.config.active.live_monitor_enabled);
+        self.audio.set_live_monitor(self.effective_monitor_enabled());
         if self.wav_files.is_empty() {
             self.wav_files = discover_wav_files();
         }
@@ -374,16 +402,27 @@ impl MicCleanupApp {
             let mut mon_on = self.config.active.live_monitor_enabled;
             if ui.toggle_value(&mut mon_on, s.live_monitor).changed() {
                 let _ = self.config.save_live_monitor_only(mon_on);
-                self.audio.set_live_monitor(mon_on && !self.is_hidden_in_tray);
+                self.audio.set_live_monitor(self.effective_monitor_enabled());
             }
 
-            ui.add_space(8.0);
+            if self.has_duplicate_output() {
+                ui.colored_label(Color32::from_rgb(245, 185, 65), s.monitor_muted_duplicate);
+            }
+
+            ui.add_space(6.0);
+
+            let mut smooth = self.config.active.smooth_meters;
+            if ui.toggle_value(&mut smooth, s.smooth_meters).changed() {
+                let _ = self.config.save_smooth_meters_only(smooth);
+            }
+
+            ui.add_space(6.0);
 
             let lang_lbl = ui.label(s.language);
             let mut picked_lang = None;
             let lang_resp = egui::ComboBox::from_id_salt("language_combo")
                 .selected_text(self.config.active.language.native_name())
-                .width(140.0)
+                .width(130.0)
                 .show_ui(ui, |ui| {
                     self.fonts.ensure_cjk_for_dropdown(ctx);
                     for &lang in &Language::ALL {
@@ -403,11 +442,17 @@ impl MicCleanupApp {
         });
 
         if changed_dev {
+            let _ = self.config.save_devices_only(
+                self.config.active.input_device.clone(),
+                self.config.active.output_device.clone(),
+                self.config.active.monitor_device.clone(),
+            );
             self.audio.select_devices(
                 self.config.active.input_device.as_deref(),
                 self.config.active.output_device.as_deref(),
                 self.config.active.monitor_device.as_deref(),
             );
+            self.audio.set_live_monitor(self.effective_monitor_enabled());
         }
 
         ui.add_space(2.0);
@@ -475,7 +520,7 @@ impl MicCleanupApp {
             });
             if draw_input_meter_with_threshold(
                 ui,
-                snap.post_gain_peak_dbfs,
+                self.display_in_peak_db,
                 snap.post_gain_syllable_dbfs,
                 &mut self.config.active.dsp.expander.threshold_dbfs,
             ) {
@@ -500,7 +545,7 @@ impl MicCleanupApp {
                 ui.colored_label(Color32::from_rgb(230, 85, 85), s.peak_cap_marker);
                 ui.label(format!("{}: {:.1} dB", s.gain_reduction, snap.total_gain_reduction_db));
             });
-            draw_output_meter(ui, snap.output_peak_dbfs, snap.output_syllable_dbfs);
+            draw_output_meter(ui, self.display_out_peak_db, snap.output_syllable_dbfs);
         });
     }
 
@@ -717,11 +762,28 @@ impl MicCleanupApp {
     }
 
     fn draw_developer_tab(&mut self, ui: &mut egui::Ui, s: &Strings, snap: &AudioSnapshot) {
-        let _ = self.draw_input_meter_card(ui, s, snap);
-        self.draw_output_meter_card(ui, s, snap);
+        // 1. Synthetic Noise Mixer (individual On/Off toggles + perceptual 0-100% slider)
+        ui.group(|ui| {
+            let mix_lbl = ui.strong(s.dev_noise_mixer);
+            ui.horizontal(|ui| {
+                ui.toggle_value(&mut self.dev_noise.pc_fan, "PC Fan");
+                ui.toggle_value(&mut self.dev_noise.traffic_rumble, "Freeway Rumble");
+                ui.toggle_value(&mut self.dev_noise.hum_hiss, "60 Hz Hum + Hiss");
+            });
+            ui.horizontal(|ui| {
+                ui.label(s.dev_noise_volume);
+                ui.label(format!("{:.0}%", self.dev_noise.noise_percent));
+            });
+            ui.spacing_mut().slider_width = (ui.available_width() - 8.0).max(120.0);
+            ui.add(
+                egui::Slider::new(&mut self.dev_noise.noise_percent, 0.0..=100.0).show_value(false),
+            )
+            .labelled_by(mix_lbl.id);
+        });
+
         ui.add_space(6.0);
 
-        // WAV Test Bench Deck + Calibrated Tiers (mutates isolated dev_dsp_config ONLY)
+        // 2. WAV Test Bench Deck + Calibrated Tiers (isolated dev_dsp_config)
         ui.group(|ui| {
             let bench_lbl = ui.strong(s.dev_wav_bench);
             ui.horizontal_wrapped(|ui| {
@@ -747,7 +809,6 @@ impl MicCleanupApp {
                     });
                 wav_combo.response.labelled_by(bench_lbl.id);
 
-                // Calibrated 1-click tiers (isolated to dev_dsp_config)
                 for (trim, gain, label) in [
                     (0.0_f32, -12.0_f32, "0 dB (Hot)"),
                     (-12.0, 2.0, "-12 dB (Headset)"),
@@ -767,28 +828,7 @@ impl MicCleanupApp {
 
         ui.add_space(6.0);
 
-        // Synthetic Noise Mixer (individual On/Off toggles + perceptual 0-100% slider)
-        ui.group(|ui| {
-            let mix_lbl = ui.strong(s.dev_noise_mixer);
-            ui.horizontal(|ui| {
-                ui.toggle_value(&mut self.dev_noise.pc_fan, "PC Fan");
-                ui.toggle_value(&mut self.dev_noise.traffic_rumble, "Freeway Rumble");
-                ui.toggle_value(&mut self.dev_noise.hum_hiss, "60 Hz Hum + Hiss");
-            });
-            ui.horizontal(|ui| {
-                ui.label(s.dev_noise_volume);
-                ui.label(format!("{:.0}%", self.dev_noise.noise_percent));
-            });
-            ui.spacing_mut().slider_width = (ui.available_width() - 8.0).max(120.0);
-            ui.add(
-                egui::Slider::new(&mut self.dev_noise.noise_percent, 0.0..=100.0).show_value(false),
-            )
-            .labelled_by(mix_lbl.id);
-        });
-
-        ui.add_space(6.0);
-
-        // Playback & A/B Controls
+        // 3. Test Audio Playback Controls
         ui.group(|ui| {
             ui.horizontal(|ui| {
                 if ui.button(s.dev_play_processed).clicked() {
@@ -812,32 +852,40 @@ impl MicCleanupApp {
 
         ui.add_space(6.0);
 
-        // 100% Translated Diagnostics Readout
+        // 4. Diagnostics Grid (zero xruns)
         ui.group(|ui| {
             ui.strong(s.dev_diagnostics);
-            let d = snap.diagnostics;
+            let d = &snap.diagnostics;
             ui.label(format!(
-                "{}: {} Hz ({} {} / {:.2} ms) | {}: {} Hz ({} {} / {:.2} ms)",
+                "{}: {} — {} Hz / {}-bit ({} {} / {:.2} ms)",
                 s.diag_input,
+                d.input_device_name,
                 d.input_sample_rate,
+                d.input_bit_depth,
                 d.input_buffer_frames,
                 s.diag_frames,
                 d.input_buffer_ms,
+            ));
+            ui.label(format!(
+                "{}: {} — {} Hz / {}-bit ({} {} / {:.2} ms)",
                 s.diag_output,
+                d.output_device_name,
                 d.output_sample_rate,
+                d.output_bit_depth,
                 d.output_buffer_frames,
                 s.diag_frames,
                 d.output_buffer_ms
             ));
-            ui.label(format!(
-                "{}: {:.1} ms | {}: {:.1} ms | {}: {}",
-                s.diag_dsp_latency,
-                d.dsp_latency_ms,
-                s.diag_total_latency,
-                d.total_latency_ms(),
-                s.diag_xruns,
-                d.xrun_count
-            ));
+            ui.horizontal(|ui| {
+                ui.label(format!(
+                    "{}: {:.1} ms | {}: {:.1} ms",
+                    s.diag_dsp_latency,
+                    d.dsp_latency_ms,
+                    s.diag_total_latency,
+                    d.total_latency_ms(),
+                ));
+                ui.colored_label(Color32::from_rgb(100, 210, 120), s.diag_stream_healthy);
+            });
         });
     }
 
@@ -888,7 +936,18 @@ impl MicCleanupApp {
             return;
         }
 
+        self.audio.set_live_monitor(self.effective_monitor_enabled());
         let snap = self.audio.snapshot();
+        let dt = ctx.input(|i| i.stable_dt);
+        if self.config.active.smooth_meters {
+            self.display_in_peak_db =
+                step_meter_ballistics(self.display_in_peak_db, snap.post_gain_peak_dbfs.max(-60.0), dt);
+            self.display_out_peak_db =
+                step_meter_ballistics(self.display_out_peak_db, snap.output_peak_dbfs.max(-60.0), dt);
+        } else {
+            self.display_in_peak_db = snap.post_gain_peak_dbfs.max(-60.0);
+            self.display_out_peak_db = snap.output_peak_dbfs.max(-60.0);
+        }
         let s = strings_for(self.config.active.language);
 
         egui::Panel::top("header_bar").show(ui, |ui| {

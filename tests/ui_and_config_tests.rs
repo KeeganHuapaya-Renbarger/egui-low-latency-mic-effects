@@ -3,7 +3,9 @@ use std::sync::{Arc, Mutex};
 use egui_kittest::kittest::Queryable;
 use egui_kittest::Harness;
 
-use egui_low_latency_mic_cleanup::app::{parse_slider_input, ActiveTab, MicCleanupApp};
+use egui_low_latency_mic_cleanup::app::{
+    parse_slider_input, step_meter_ballistics, ActiveTab, MicCleanupApp,
+};
 use egui_low_latency_mic_cleanup::audio::{
     AudioBackend, AudioDiagnostics, AudioSnapshot, RecorderState,
 };
@@ -11,6 +13,7 @@ use egui_low_latency_mic_cleanup::config::{AppConfig, ConfigManager};
 use egui_low_latency_mic_cleanup::dsp::DspConfig;
 use egui_low_latency_mic_cleanup::fonts::FontGroup;
 use egui_low_latency_mic_cleanup::i18n::{strings_for, Language};
+use egui_low_latency_mic_cleanup::icon::generate_icon_rgba;
 
 #[derive(Default)]
 struct MockAudioState {
@@ -142,14 +145,18 @@ impl AudioBackend for MockAudioBackend {
             recorder_progress: 0.4,
             has_recording: s.has_recording || true,
             diagnostics: AudioDiagnostics {
+                input_device_name: "FIFINE AM8".to_string(),
+                output_device_name: "Hi-Fi Cable Input".to_string(),
                 input_sample_rate: 48_000,
                 output_sample_rate: 48_000,
+                input_bit_depth: 24,
+                output_bit_depth: 16,
                 input_buffer_frames: 256,
                 output_buffer_frames: 256,
                 input_buffer_ms: 5.33,
                 dsp_latency_ms,
                 output_buffer_ms: 5.33,
-                xrun_count: 0,
+                stream_healthy: true,
             },
         }
     }
@@ -386,13 +393,94 @@ fn test_i18n_no_english_fallback_on_non_english_gain_hint_and_diagnostics() {
         assert!(!s.diag_output.trim().is_empty());
         assert!(!s.diag_dsp_latency.trim().is_empty());
         assert!(!s.diag_total_latency.trim().is_empty());
-        assert!(!s.diag_xruns.trim().is_empty());
+        assert!(!s.diag_stream_healthy.trim().is_empty());
+        assert!(!s.smooth_meters.trim().is_empty());
+        assert!(!s.monitor_muted_duplicate.trim().is_empty());
         if lang != Language::English {
             assert_ne!(
                 s.gain_hint, en.gain_hint,
                 "Language {:?} still falls back to English gain_hint",
                 lang
             );
+        } else {
+            assert_eq!(s.speaking_avg, "Voice Volume Average");
         }
     }
+}
+
+#[test]
+fn test_devices_and_smooth_meters_auto_save_preserving_unsaved_audio_settings() {
+    let tmp_path = std::env::temp_dir().join("egui_mic_cleanup_devices_autosave_test.json");
+    let _ = std::fs::remove_file(&tmp_path);
+
+    let mut mgr = ConfigManager::from_path_for_test(tmp_path.clone(), AppConfig::default());
+    assert!(mgr.active.smooth_meters);
+    mgr.active.dsp.input_gain.gain_db = 28.0; // Unsaved DSP edit
+
+    mgr.save_devices_only(
+        Some("FIFINE AM8".to_string()),
+        Some("Hi-Fi Cable Input".to_string()),
+        Some("Headphones (Realtek)".to_string()),
+    )
+    .unwrap();
+    mgr.save_smooth_meters_only(false).unwrap();
+
+    assert_eq!(mgr.active.dsp.input_gain.gain_db, 28.0);
+    assert!(mgr.is_dirty());
+
+    let reloaded = AppConfig::from_json_str(&std::fs::read_to_string(&tmp_path).unwrap()).unwrap();
+    assert_eq!(reloaded.input_device.as_deref(), Some("FIFINE AM8"));
+    assert_eq!(reloaded.output_device.as_deref(), Some("Hi-Fi Cable Input"));
+    assert_eq!(reloaded.monitor_device.as_deref(), Some("Headphones (Realtek)"));
+    assert!(!reloaded.smooth_meters);
+    assert_eq!(reloaded.dsp.input_gain.gain_db, 10.0);
+    let _ = std::fs::remove_file(&tmp_path);
+}
+
+#[test]
+fn test_smooth_meter_ballistics_fast_attack_and_smooth_decay() {
+    // Attack from -60 to -10 in 33 ms should rise quickly
+    let attacked = step_meter_ballistics(-60.0, -10.0, 0.033);
+    assert!(attacked > -15.0, "Expected fast attack, got {}", attacked);
+
+    // Decay from -10 to -60 in 33 ms should decay smoothly (~280 ms time constant)
+    let decayed = step_meter_ballistics(-10.0, -60.0, 0.033);
+    assert!(
+        decayed > -25.0 && decayed < -10.5,
+        "Expected smooth 280 ms decay, got {}",
+        decayed
+    );
+}
+
+#[test]
+fn test_duplicate_output_mutes_monitor_and_shows_badge() {
+    let (backend, mock) = MockAudioBackend::new();
+    let mut app = MicCleanupApp::new_for_test(Box::new(backend));
+    app.config.active.output_device = Some("Hi-Fi Cable Input".to_string());
+    app.config.active.monitor_device = Some("Hi-Fi Cable Input".to_string());
+
+    let mut harness = Harness::new_ui_state(|ui, app| app.render_ui(ui), app);
+    harness.run();
+
+    assert!(
+        !mock.lock().unwrap().live_monitor_effective,
+        "Duplicate output device must mute monitor output"
+    );
+    harness.get_by_label("Monitor Muted: Same as Virtual Output");
+}
+
+#[test]
+fn test_icon_generator_valid_rgba_all_sizes() {
+    for size in [16_u32, 32, 48, 256] {
+        let rgba = generate_icon_rgba(size);
+        assert_eq!(rgba.len(), (size * size * 4) as usize);
+        let non_zero_alpha = rgba.as_chunks::<4>().0.iter().filter(|p| p[3] > 0).count();
+        assert!(non_zero_alpha > (size * size / 4) as usize);
+    }
+    let ico = egui_low_latency_mic_cleanup::icon::generate_multi_size_ico();
+    assert!(ico.len() > 1000);
+    let ico_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("assets")
+        .join("app.ico");
+    std::fs::write(&ico_path, &ico).unwrap();
 }

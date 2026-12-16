@@ -581,8 +581,8 @@ fn test_calibrated_developer_tiers_land_in_ideal_output_zone() {
 
         let snap = pipeline.telemetry().snapshot();
         assert!(
-            snap.output_syllable_dbfs >= -15.0 && snap.output_syllable_dbfs <= -0.9,
-            "Tier ({} dB trim, {:+} dB gain) syllable peak {:.2} dBFS outside Ideal Output Zone",
+            snap.output_syllable_dbfs >= -12.0 && snap.output_syllable_dbfs <= -3.0,
+            "Tier ({} dB trim, {:+} dB gain) syllable peak {:.2} dBFS outside Ideal Output Zone [-12, -3]",
             trim_db,
             gain_db,
             snap.output_syllable_dbfs

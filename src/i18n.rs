@@ -126,6 +126,8 @@ pub struct Strings {
     pub output_cable: &'static str,
     pub monitor_output: &'static str,
     pub live_monitor: &'static str,
+    pub smooth_meters: &'static str,
+    pub monitor_muted_duplicate: &'static str,
     pub language: &'static str,
     pub save_settings: &'static str,
     pub revert: &'static str,
@@ -168,7 +170,7 @@ pub struct Strings {
     pub diag_frames: &'static str,
     pub diag_dsp_latency: &'static str,
     pub diag_total_latency: &'static str,
-    pub diag_xruns: &'static str,
+    pub diag_stream_healthy: &'static str,
 }
 
 const EN: Strings = Strings {
@@ -178,6 +180,8 @@ const EN: Strings = Strings {
     output_cable: "Virtual Output",
     monitor_output: "Monitor (Output Check)",
     live_monitor: "Live Monitor",
+    smooth_meters: "Smooth Meters",
+    monitor_muted_duplicate: "Monitor Muted: Same as Virtual Output",
     language: "Language",
     save_settings: "Save Settings",
     revert: "Revert",
@@ -192,7 +196,7 @@ const EN: Strings = Strings {
     noise_threshold_hint: "Downward noise gate: cuts room hiss and keyboard clicks below this level.",
     peak_cap_marker: "-1.0 dBFS Peak Cap",
     gain_reduction: "Gain Reduction",
-    speaking_avg: "Syllable",
+    speaking_avg: "Voice Volume Average",
     gain_label: "Gain",
     gain_hint: "Turn up until normal talking lands in the green Ideal Speech Zone (-24 to -12 dBFS).",
     noise_reduction_label: "Noise Reduction",
@@ -220,12 +224,12 @@ const EN: Strings = Strings {
     diag_frames: "frames",
     diag_dsp_latency: "DSP Latency",
     diag_total_latency: "Total End-to-End",
-    diag_xruns: "Xruns",
+    diag_stream_healthy: "Audio Stream: Healthy",
 };
 
 macro_rules! lang_pack {
     (
-        $tab_simple:expr, $tab_dev:expr, $in_mic:expr, $out_cable:expr, $mon_out:expr, $live_mon:expr, $lang:expr,
+        $tab_simple:expr, $tab_dev:expr, $in_mic:expr, $out_cable:expr, $mon_out:expr, $live_mon:expr, $sm_m:expr, $m_dup:expr, $lang:expr,
         $save:expr, $revert:expr, $reset:expr, $tray:expr, $unsaved:expr,
         $m_in:expr, $m_out:expr, $z_in:expr, $z_out:expr, $n_thresh:expr, $n_thresh_h:expr,
         $cap:expr, $gr:expr, $avg:expr,
@@ -233,7 +237,7 @@ macro_rules! lang_pack {
         $comp:expr, $comp_h:expr, $lim:expr, $lim_h:expr,
         $rec:expr, $stop:expr, $p_proc:expr, $p_orig:expr,
         $d_wav:expr, $d_mix:expr, $d_nvol:expr, $d_diag:expr, $d_byp:expr, $d_pp:expr, $d_po:expr, $d_st:expr,
-        $di_in:expr, $di_out:expr, $di_fr:expr, $di_dsp:expr, $di_tot:expr, $di_xr:expr
+        $di_in:expr, $di_out:expr, $di_fr:expr, $di_dsp:expr, $di_tot:expr, $di_ok:expr
     ) => {
         Strings {
             tab_simple: $tab_simple,
@@ -242,6 +246,8 @@ macro_rules! lang_pack {
             output_cable: $out_cable,
             monitor_output: $mon_out,
             live_monitor: $live_mon,
+            smooth_meters: $sm_m,
+            monitor_muted_duplicate: $m_dup,
             language: $lang,
             save_settings: $save,
             revert: $revert,
@@ -284,7 +290,7 @@ macro_rules! lang_pack {
             diag_frames: $di_fr,
             diag_dsp_latency: $di_dsp,
             diag_total_latency: $di_tot,
-            diag_xruns: $di_xr,
+            diag_stream_healthy: $di_ok,
         }
     };
 }
@@ -294,12 +300,12 @@ pub fn strings_for(lang: Language) -> Strings {
     match lang {
         Language::English => EN,
         Language::German => lang_pack!(
-            "Einfach", "Entwickler", "Eingangsmikrofon", "Virtueller Ausgang", "Monitor (Ausgangsprüfung)", "Live-Monitor", "Sprache",
+            "Einfach", "Entwickler", "Eingangsmikrofon", "Virtueller Ausgang", "Monitor (Ausgangsprüfung)", "Live-Monitor", "Pegel glätten", "Monitor stumm: wie Virtueller Ausgang", "Sprache",
             "Speichern", "Zurücksetzen", "Standard", "In Tray minimieren", "Ungespeichert",
             "Mikrofonpegel (nach Gain)", "Verarbeiteter Ausgang",
             "Idealer Sprachbereich (-24 bis -12 dBFS)", "Idealer Ausgangsbereich (-12 bis -3 dBFS)",
             "Rauschschwelle", "Legt den Pegel fest, ab dem Rauschunterdrückung greift.",
-            "-1.0 dBFS Pegelgrenze", "Pegelreduktion", "Silbe",
+            "-1.0 dBFS Pegelgrenze", "Pegelreduktion", "Stimm-Lautstärke-Durchschnitt",
             "Verstärkung", "Erhöhen, bis normale Sprache im grünen Sprachbereich liegt (-24 bis -12 dBFS).",
             "Rauschunterdrückung", "Entfernt Lüfter-, Klima- und Verkehrsgeräusche in Pausen.",
             "KI-Stimmisolation", "Trennt Sprache von Hintergrundgeräuschen. Tipp: Bei Gesang ausschalten.",
@@ -308,15 +314,15 @@ pub fn strings_for(lang: Language) -> Strings {
             "Probe aufnehmen (5s)", "Stopp", "Bearbeitete Probe abspielen", "Originalprobe abspielen",
             "WAV-Testbank", "Synthetischer Rauschmixer", "Rauschpegel", "Diagnose", "DSP umgehen",
             "Bearbeitetes Testaudio", "Originales Testaudio", "Testaudio stoppen",
-            "Eingang", "Ausgang", "Frames", "DSP-Latenz", "Gesamtlatenz", "Aussetzer"
+            "Eingang", "Ausgang", "Frames", "DSP-Latenz", "Gesamtlatenz", "Audiostream: Stabil"
         ),
         Language::French => lang_pack!(
-            "Simple", "Développeur", "Micro d'entrée", "Sortie virtuelle", "Moniteur (Test de sortie)", "Écoute en direct", "Langue",
+            "Simple", "Développeur", "Micro d'entrée", "Sortie virtuelle", "Moniteur (Test de sortie)", "Écoute en direct", "Lissage des vumètres", "Moniteur coupé : identique à Sortie virtuelle", "Langue",
             "Enregistrer", "Rétablir", "Par défaut", "Réduire dans la barre", "Non enregistré",
             "Niveau micro (post-gain)", "Sortie finale traitée",
             "Zone vocale idéale (-24 à -12 dBFS)", "Zone de sortie idéale (-12 à -3 dBFS)",
             "Seuil de bruit", "Définit le niveau où la réduction de bruit s'active.",
-            "Plafond -1.0 dBFS", "Réduction de gain", "Syllabe",
+            "Plafond -1.0 dBFS", "Réduction de gain", "Moyenne du volume vocal",
             "Gain", "Augmentez jusqu'à ce que la voix soit dans la zone verte (-24 à -12 dBFS).",
             "Réduction du bruit", "Coupe les bruits de ventilateur, climatisation et trafic.",
             "Isolation vocale IA", "Isole la voix du bruit de fond. Astuce : désactivez pour chanter.",
@@ -325,15 +331,15 @@ pub fn strings_for(lang: Language) -> Strings {
             "Enregistrer (5s)", "Arrêter", "Lire l'échantillon traité", "Lire l'échantillon original",
             "Banc de test WAV", "Mixeur de bruit synthétique", "Volume du bruit", "Diagnostics", "Contourner DSP",
             "Lire audio test traité", "Lire audio test original", "Arrêter audio test",
-            "Entrée", "Sortie", "trames", "Latence DSP", "Latence totale", "Décrochages"
+            "Entrée", "Sortie", "trames", "Latence DSP", "Latence totale", "Flux audio : Sain"
         ),
         Language::Dutch => lang_pack!(
-            "Eenvoudig", "Ontwikkelaar", "Invoermicrofoon", "Virtuele uitvoer", "Monitor (Uitvoercontrole)", "Live-monitor", "Taal",
+            "Eenvoudig", "Ontwikkelaar", "Invoermicrofoon", "Virtuele uitvoer", "Monitor (Uitvoercontrole)", "Live-monitor", "Vloeiende meters", "Monitor gedempt: gelijk aan Virtuele uitvoer", "Taal",
             "Opslaan", "Herstellen", "Standaard", "Naar systeemvak", "Niet opgeslagen",
             "Microfoonniveau (na gain)", "Verwerkte uitgang",
             "Ideale spraakzone (-24 tot -12 dBFS)", "Ideale uitgangszone (-12 tot -3 dBFS)",
             "Ruisdrempel", "Bepaalt het niveau waarop ruisonderdrukking actief wordt.",
-            "-1.0 dBFS Piekgrens", "Gainreductie", "Lettergreep",
+            "-1.0 dBFS Piekgrens", "Gainreductie", "Gemiddeld spraakvolume",
             "Versterking", "Verhoog tot normale spraak in de groene zone valt (-24 tot -12 dBFS).",
             "Ruisonderdrukking", "Vermindert ventilator-, airco- en verkeersgeluid in pauzes.",
             "AI-stemisolatie", "Isoleert spraak van achtergrondgeluid. Tip: zet UIT bij zang.",
@@ -342,15 +348,15 @@ pub fn strings_for(lang: Language) -> Strings {
             "Opnemen (5s)", "Stop", "Bewerkte opname afspelen", "Originele opname afspelen",
             "WAV-testbank", "Synthetische ruismixer", "Ruisvolume", "Diagnostiek", "DSP omzeilen",
             "Bewerkte testaudio", "Originele testaudio", "Testaudio stoppen",
-            "Invoer", "Uitvoer", "frames", "DSP-latentie", "Totale latentie", "Xruns"
+            "Invoer", "Uitvoer", "frames", "DSP-latentie", "Totale latentie", "Audiostream: Gezond"
         ),
         Language::Catalan => lang_pack!(
-            "Simple", "Desenvolupador", "Micròfon d'entrada", "Sortida virtual", "Monitor (Comprovació)", "Monitor en directe", "Idioma",
+            "Simple", "Desenvolupador", "Micròfon d'entrada", "Sortida virtual", "Monitor (Comprovació)", "Monitor en directe", "Mesuradors suaus", "Monitor silenciat: igual que Sortida virtual", "Idioma",
             "Desa", "Reverteix", "Per defecte", "Minimitza a la safata", "Sense desar",
             "Nivell d'entrada (post-guany)", "Sortida final processada",
             "Zona ideal de veu (-24 a -12 dBFS)", "Zona ideal de sortida (-12 a -3 dBFS)",
             "Llindar de soroll", "Fixa el nivell on s'activa la reducció de soroll.",
-            "Límit -1.0 dBFS", "Reducció de guany", "Síl·laba",
+            "Límit -1.0 dBFS", "Reducció de guany", "Mitjana de volum de veu",
             "Guany", "Apugeu fins que la veu normal entri a la zona verda (-24 a -12 dBFS).",
             "Reducció de soroll", "Retalla ventiladors, aire condicionat i trànsit en pauses.",
             "Aïllament de veu IA", "Aïlla la veu del soroll de fons. Consell: desactiveu per cantar.",
@@ -359,15 +365,15 @@ pub fn strings_for(lang: Language) -> Strings {
             "Gravar mostra (5s)", "Atura", "Reproduir processat", "Reproduir original",
             "Banc de proves WAV", "Mesclador de soroll sintètic", "Volum de soroll", "Diagnòstic", "Ometre DSP",
             "Reproduir test processat", "Reproduir test original", "Aturar test",
-            "Entrada", "Sortida", "fotogrames", "Latència DSP", "Latència total", "Talls"
+            "Entrada", "Sortida", "fotogrames", "Latència DSP", "Latència total", "Flux d'àudio: Correcte"
         ),
         Language::Spanish => lang_pack!(
-            "Simple", "Desarrollador", "Micrófono", "Salida virtual", "Monitor (Prueba de salida)", "Monitor en vivo", "Idioma",
+            "Simple", "Desarrollador", "Micrófono", "Salida virtual", "Monitor (Prueba de salida)", "Monitor en vivo", "Medidores suaves", "Monitor silenciado: igual que Salida virtual", "Idioma",
             "Guardar", "Revertir", "Predeterminado", "Minimizar a bandeja", "Sin guardar",
             "Nivel de entrada (post-ganancia)", "Salida final procesada",
             "Zona ideal de voz (-24 a -12 dBFS)", "Zona ideal de salida (-12 a -3 dBFS)",
             "Umbral de ruido", "Define el nivel donde actúa la reducción de ruido.",
-            "Límite -1.0 dBFS", "Reducción de ganancia", "Sílaba",
+            "Límite -1.0 dBFS", "Reducción de ganancia", "Promedio de volumen de voz",
             "Ganancia", "Sube hasta que tu voz normal quede en la zona verde (-24 a -12 dBFS).",
             "Reducción de ruido", "Elimina ventilador, aire acondicionado y tráfico en pausas.",
             "Aislamiento de voz IA", "Aísla la voz del ruido de fondo. Consejo: desactiva al cantar.",
@@ -376,15 +382,15 @@ pub fn strings_for(lang: Language) -> Strings {
             "Grabar muestra (5s)", "Detener", "Reproducir procesado", "Reproducir original",
             "Banco de pruebas WAV", "Mezclador de ruido sintético", "Volumen de ruido", "Diagnóstico", "Omitir DSP",
             "Reproducir prueba procesada", "Reproducir prueba original", "Detener prueba",
-            "Entrada", "Salida", "muestras", "Latencia DSP", "Latencia total", "Cortes"
+            "Entrada", "Salida", "muestras", "Latencia DSP", "Latencia total", "Flujo de audio: Saludable"
         ),
         Language::Italian => lang_pack!(
-            "Semplice", "Sviluppatore", "Microfono", "Uscita virtuale", "Monitor (Controllo uscita)", "Monitor dal vivo", "Lingua",
+            "Semplice", "Sviluppatore", "Microfono", "Uscita virtuale", "Monitor (Controllo uscita)", "Monitor dal vivo", "Indicatori fluidi", "Monitor muto: uguale a Uscita virtuale", "Lingua",
             "Salva", "Ripristina", "Predefiniti", "Riduci a icona", "Non salvato",
             "Livello ingresso (post-gain)", "Uscita finale elaborata",
             "Zona voce ideale (-24 a -12 dBFS)", "Zona uscita ideale (-12 a -3 dBFS)",
             "Soglia rumore", "Imposta il livello in cui interviene la riduzione rumore.",
-            "Tetto -1.0 dBFS", "Riduzione guadagno", "Sillaba",
+            "Tetto -1.0 dBFS", "Riduzione guadagno", "Media volume voce",
             "Guadagno", "Alza finché la voce rientra nella zona verde (-24 a -12 dBFS).",
             "Riduzione rumore", "Taglia ventole, aria condizionata e traffico nelle pause.",
             "Isolamento voce IA", "Isola la voce dal rumore di fondo. Consiglio: disattiva se canti.",
@@ -393,15 +399,15 @@ pub fn strings_for(lang: Language) -> Strings {
             "Registra campione (5s)", "Ferma", "Riproduci elaborato", "Riproduci originale",
             "Banco di test WAV", "Mixer rumore sintetico", "Volume rumore", "Diagnostica", "Escludi DSP",
             "Riproduci test elaborato", "Riproduci test originale", "Ferma test",
-            "Ingresso", "Uscita", "frame", "Latenza DSP", "Latenza totale", "Interruzioni"
+            "Ingresso", "Uscita", "frame", "Latenza DSP", "Latenza totale", "Flusso audio: Integro"
         ),
         Language::Portuguese => lang_pack!(
-            "Simples", "Desenvolvedor", "Microfone", "Saída virtual", "Monitor (Teste de saída)", "Monitor ao vivo", "Idioma",
+            "Simples", "Desenvolvedor", "Microfone", "Saída virtual", "Monitor (Teste de saída)", "Monitor ao vivo", "Medidores suaves", "Monitor mudo: igual à Saída virtual", "Idioma",
             "Salvar", "Reverter", "Padrão", "Minimizar para bandeja", "Não salvo",
             "Nível de entrada (pós-ganho)", "Saída final processada",
             "Zona ideal de voz (-24 a -12 dBFS)", "Zona ideal de saída (-12 a -3 dBFS)",
             "Limiar de ruído", "Define o nível em que a redução de ruído atua.",
-            "Teto -1.0 dBFS", "Redução de ganho", "Sílaba",
+            "Teto -1.0 dBFS", "Redução de ganho", "Média do volume da voz",
             "Ganho", "Aumente até a fala normal ficar na zona verde (-24 a -12 dBFS).",
             "Redução de ruído", "Corta ventoinha, ar-condicionado e tráfego nas pausas.",
             "Isolamento de voz IA", "Isola a voz do ruído de fundo. Dica: desative ao cantar.",
@@ -410,15 +416,15 @@ pub fn strings_for(lang: Language) -> Strings {
             "Gravar amostra (5s)", "Parar", "Ouvir amostra processada", "Ouvir amostra original",
             "Bancada de teste WAV", "Mixer de ruído sintético", "Volume do ruído", "Diagnóstico", "Ignorar DSP",
             "Ouvir teste processado", "Ouvir teste original", "Parar teste",
-            "Entrada", "Saída", "quadros", "Latência DSP", "Latência total", "Falhas"
+            "Entrada", "Saída", "quadros", "Latência DSP", "Latência total", "Fluxo de áudio: Saudável"
         ),
         Language::Polish => lang_pack!(
-            "Prosty", "Deweloper", "Mikrofon", "Wyjście wirtualne", "Monitor (Odsłuch testowy)", "Odsłuch na żywo", "Język",
+            "Prosty", "Deweloper", "Mikrofon", "Wyjście wirtualne", "Monitor (Odsłuch testowy)", "Odsłuch na żywo", "Płynne mierniki", "Monitor wyciszony: taki sam jak Wyjście wirtualne", "Język",
             "Zapisz", "Przywróć", "Domyślne", "Do zasobnika", "Niezapisane",
             "Poziom wejścia (po wzmocnieniu)", "Wyjście końcowe",
             "Idealna strefa mowy (-24 do -12 dBFS)", "Idealna strefa wyjścia (-12 do -3 dBFS)",
             "Próg szumu", "Określa poziom aktywacji redukcji szumu.",
-            "Limit -1.0 dBFS", "Redukcja wzmocnienia", "Sylaba",
+            "Limit -1.0 dBFS", "Redukcja wzmocnienia", "Średnia głośność głosu",
             "Wzmocnienie", "Zwiększ, aż mowa trafi w zieloną strefę (-24 do -12 dBFS).",
             "Redukcja szumu", "Wycina szum wentylatora, klimatyzacji i ruchu w pauzach.",
             "Izolacja głosu AI", "Oddziela mowę od tła. Wskazówka: wyłącz podczas śpiewu.",
@@ -427,15 +433,15 @@ pub fn strings_for(lang: Language) -> Strings {
             "Nagraj próbkę (5s)", "Stop", "Odtwórz przetworzoną", "Odtwórz oryginalną",
             "Stół testowy WAV", "Mikser szumu syntetycznego", "Poziom szumu", "Diagnostyka", "Omiń DSP",
             "Odtwórz test przetworzony", "Odtwórz test oryginalny", "Zatrzymaj test",
-            "Wejście", "Wyjście", "klatek", "Opóźnienie DSP", "Łączne opóźnienie", "Zacięcia"
+            "Wejście", "Wyjście", "klatek", "Opóźnienie DSP", "Łączne opóźnienie", "Strumień audio: Zdrowy"
         ),
         Language::Russian => lang_pack!(
-            "Простой", "Разработчик", "Микрофон", "Виртуальный выход", "Монитор (Проверка)", "Живой монитор", "Язык",
+            "Простой", "Разработчик", "Микрофон", "Виртуальный выход", "Монитор (Проверка)", "Живой монитор", "Плавные шкалы", "Монитор заглушён: совпадает с виртуальным выходом", "Язык",
             "Сохранить", "Отменить", "Сброс", "В трей", "Не сохранено",
             "Уровень входа (после усиления)", "Итоговый выход",
             "Идеальная зона речи (-24…-12 dBFS)", "Идеальная зона выхода (-12…-3 dBFS)",
             "Порог шума", "Задаёт уровень срабатывания шумоподавления.",
-            "Потолок -1.0 dBFS", "Снижение усиления", "Слог",
+            "Потолок -1.0 dBFS", "Снижение усиления", "Средняя громкость голоса",
             "Усиление", "Поднимите до попадания обычной речи в зелёную зону (-24…-12 dBFS).",
             "Шумоподавление", "Убирает шум вентилятора, кондиционера и улицы в паузах.",
             "ИИ-изоляция голоса", "Отделяет речь от фона. Совет: выключите при пении.",
@@ -444,15 +450,15 @@ pub fn strings_for(lang: Language) -> Strings {
             "Запись (5с)", "Стоп", "Воспроизвести обработанный", "Воспроизвести оригинал",
             "Тест-стенд WAV", "Синтетический микшер шума", "Громкость шума", "Диагностика", "Обход DSP",
             "Тест: обработанный", "Тест: оригинал", "Остановить тест",
-            "Вход", "Выход", "сэмплов", "Задержка DSP", "Общая задержка", "Срывы"
+            "Вход", "Выход", "сэмплов", "Задержка DSP", "Общая задержка", "Аудиопоток: В норме"
         ),
         Language::Ukrainian => lang_pack!(
-            "Простий", "Розробник", "Мікрофон", "Віртуальний вихід", "Монітор (Перевірка)", "Живий монітор", "Мова",
+            "Простий", "Розробник", "Мікрофон", "Віртуальний вихід", "Монітор (Перевірка)", "Живий монітор", "Плавні шкали", "Монітор вимкнено: збігається з віртуальним виходом", "Мова",
             "Зберегти", "Скасувати", "За замовчуванням", "У трей", "Не збережено",
             "Рівень входу (після підсилення)", "Кінцевий вихід",
             "Ідеальна зона мови (-24…-12 dBFS)", "Ідеальна зона виходу (-12…-3 dBFS)",
             "Поріг шуму", "Задає рівень активації шумозаглушення.",
-            "Обмеження -1.0 dBFS", "Зниження підсилення", "Склад",
+            "Обмеження -1.0 dBFS", "Зниження підсилення", "Середня гучність голосу",
             "Підсилення", "Підніміть, доки мова не потрапить у зелену зону (-24…-12 dBFS).",
             "Шумозаглушення", "Прибирає шум вентилятора, кондиціонера та транспорту.",
             "ШІ-ізоляція голосу", "Відокремлює мову від фону. Порада: вимикайте для співу.",
@@ -461,15 +467,15 @@ pub fn strings_for(lang: Language) -> Strings {
             "Запис зразка (5с)", "Стоп", "Відтворити оброблений", "Відтворити оригінал",
             "Тест-стенд WAV", "Синтетичний мікшер шуму", "Гучність шуму", "Діагностика", "Обійти DSP",
             "Тест: оброблений", "Тест: оригінал", "Зупинити тест",
-            "Вхід", "Вихід", "кадрів", "Затримка DSP", "Загальна затримка", "Збої"
+            "Вхід", "Вихід", "кадрів", "Затримка DSP", "Загальна задержка", "Аудіопотік: Стабільний"
         ),
         Language::Belarusian => lang_pack!(
-            "Просты", "Распрацоўшчык", "Мікрафон", "Віртуальны выхад", "Манітор (Праверка)", "Жывы манітор", "Мова",
+            "Просты", "Распрацоўшчык", "Мікрафон", "Віртуальны выхад", "Манітор (Праверка)", "Жывы манітор", "Плыўныя шкалы", "Манітор адключаны: супадае з віртуальным выхадам", "Мова",
             "Захаваць", "Аднавіць", "Па змаўчанні", "У трэй", "Не захавана",
             "Узровень уваходу (пасля ўзмацнення)", "Выніковы выхад",
             "Ідэальная зона маўлення (-24…-12 dBFS)", "Ідэальная зона выхаду (-12…-3 dBFS)",
             "Парог шуму", "Вызначае ўзровень спрацоўвання шумападаўлення.",
-            "Столь -1.0 dBFS", "Зніжэнне ўзмацнення", "Склад",
+            "Столь -1.0 dBFS", "Зніжэнне ўзмацнення", "Сярэдняя гучнасць голасу",
             "Узмацненне", "Падніміце, пакуль гаворка не трапіць у зялёную зону (-24…-12 dBFS).",
             "Шумападаўленне", "Прыбірае шум вентылятара, кандыцыянера і дарогі ў паўзах.",
             "ШІ-ізаляцыя голасу", "Аддзяляе голас ад фону. Парада: выключайце пры спевах.",
@@ -478,15 +484,15 @@ pub fn strings_for(lang: Language) -> Strings {
             "Запіс (5с)", "Стоп", "Прайграць апрацаваны", "Прайграць арыгінал",
             "Тэст-стэнд WAV", "Сінтэтычны мікшар шуму", "Гучнасць шуму", "Дыягностыка", "Абыйсці DSP",
             "Тэст: апрацаваны", "Тэст: арыгінал", "Спыніць тэст",
-            "Уваход", "Выхад", "кадраў", "Затрымка DSP", "Агульная затрымка", "Збоі"
+            "Уваход", "Выхад", "кадраў", "Затрымка DSP", "Агульная затрымка", "Аўдыяпаток: У норме"
         ),
         Language::Czech => lang_pack!(
-            "Jednoduchý", "Vývojář", "Mikrofon", "Virtuální výstup", "Monitor (Kontrola)", "Živý odposlech", "Jazyk",
+            "Jednoduchý", "Vývojář", "Mikrofon", "Virtuální výstup", "Monitor (Kontrola)", "Živý odposlech", "Plynulé měřiče", "Monitor ztlumen: stejný jako Virtuální výstup", "Jazyk",
             "Uložit", "Vrátit", "Výchozí", "Do lišty", "Neuloženo",
             "Vstupní úroveň (po zesílení)", "Zpracovaný výstup",
             "Ideální zóna řeči (-24 až -12 dBFS)", "Ideální výstupní zóna (-12 až -3 dBFS)",
             "Práh šumu", "Určuje úroveň, kdy se aktivuje potlačení šumu.",
-            "Limit -1.0 dBFS", "Útlum zisku", "Slabika",
+            "Limit -1.0 dBFS", "Útlum zisku", "Průměrná hlasitost hlasu",
             "Zesílení", "Zvyšte, až běžná řeč spadne do zelené zóny (-24 až -12 dBFS).",
             "Potlačení šumu", "Odstraňuje hluk ventilátoru, klimatizace a dopravy v pauzách.",
             "AI izolace hlasu", "Odděluje řeč od šumu. Tip: při zpěvu vypněte.",
@@ -495,15 +501,15 @@ pub fn strings_for(lang: Language) -> Strings {
             "Nahrát vzorek (5s)", "Stop", "Přehrát zpracovaný", "Přehrát originál",
             "WAV testovací panel", "Mixér syntetického šumu", "Hlasitost šumu", "Diagnostika", "Obejít DSP",
             "Přehrát zpracovaný test", "Přehrát původní test", "Zastavit test",
-            "Vstup", "Výstup", "snímků", "Latence DSP", "Celková latence", "Výpadky"
+            "Vstup", "Výstup", "snímků", "Latence DSP", "Celková latence", "Zvukový tok: Zdravý"
         ),
         Language::Hungarian => lang_pack!(
-            "Egyszerű", "Fejlesztő", "Mikrofon", "Virtuális kimenet", "Monitor (Ellenőrzés)", "Élő monitor", "Nyelv",
+            "Egyszerű", "Fejlesztő", "Mikrofon", "Virtuális kimenet", "Monitor (Ellenőrzés)", "Élő monitor", "Simított mérők", "Monitor némítva: azonos a Virtuális kimenettel", "Nyelv",
             "Mentés", "Visszaállítás", "Alapértelmezett", "Tálcára", "Nincs mentve",
             "Bemeneti szint (erősítés után)", "Feldolgozott kimenet",
             "Ideális beszédzóna (-24 és -12 dBFS között)", "Ideális kimeneti zóna (-12 és -3 dBFS között)",
             "Zajküszöb", "Beállítja a szintet, ahol a zajszűrés bekapcsol.",
-            "-1.0 dBFS Csúcskorlát", "Szintcsökkentés", "Szótag",
+            "-1.0 dBFS Csúcskorlát", "Szintcsökkentés", "Átlagos beszédhangerő",
             "Erősítés", "Emelje, amíg a normál beszéd a zöld zónába esik (-24 és -12 dBFS).",
             "Zajszűrés", "Csökkenti a ventilátor-, klíma- és forgalomzajt szünetekben.",
             "AI hangizoláció", "Elkülöníti a beszédet a zajtól. Tipp: énekléshez kapcsolja KI.",
@@ -512,15 +518,15 @@ pub fn strings_for(lang: Language) -> Strings {
             "Minta felvétele (5s)", "Leállítás", "Feldolgozott lejátszása", "Eredeti lejátszása",
             "WAV tesztpad", "Szintetikus zajkeverő", "Zaj hangerő", "Diagnosztika", "DSP megkerülése",
             "Feldolgozott teszt", "Eredeti teszt", "Teszt leállítása",
-            "Bemenet", "Kimenet", "képkocka", "DSP késleltetés", "Teljes késleltetés", "Kihagyások"
+            "Bemenet", "Kimenet", "képkocka", "DSP késleltetés", "Teljes késleltetés", "Hangfolyam: Megfelelő"
         ),
         Language::Romanian => lang_pack!(
-            "Simplu", "Dezvoltator", "Microfon", "Ieșire virtuală", "Monitor (Verificare)", "Monitor live", "Limbă",
+            "Simplu", "Dezvoltator", "Microfon", "Ieșire virtuală", "Monitor (Verificare)", "Monitor live", "Contoare fluide", "Monitor oprit: identic cu Ieșirea virtuală", "Limbă",
             "Salvează", "Anulează", "Implicit", "În bară", "Nesalvat",
             "Nivel intrare (după amplificare)", "Ieșire finală procesată",
             "Zonă ideală voce (-24 la -12 dBFS)", "Zonă ideală ieșire (-12 la -3 dBFS)",
             "Prag zgomot", "Stabilește nivelul la care intră reducerea zgomotului.",
-            "Plafon -1.0 dBFS", "Reducere câștig", "Silabă",
+            "Plafon -1.0 dBFS", "Reducere câștig", "Medie volum voce",
             "Amplificare", "Creșteți până când vorbirea normală intră în zona verde (-24 la -12 dBFS).",
             "Reducere zgomot", "Taie zgomotul de ventilator, AC și trafic în pauze.",
             "Izolare vocală AI", "Izolează vocea de zgomotul de fond. Sfat: opriți la cântat.",
@@ -529,15 +535,15 @@ pub fn strings_for(lang: Language) -> Strings {
             "Înregistrare (5s)", "Oprește", "Redare procesat", "Redare original",
             "Banc de test WAV", "Mixer zgomot sintetic", "Volum zgomot", "Diagnostic", "Ocolire DSP",
             "Redare test procesat", "Redare test original", "Oprire test",
-            "Intrare", "Ieșire", "cadre", "Latență DSP", "Latență totală", "Întreruperi"
+            "Intrare", "Ieșire", "cadre", "Latență DSP", "Latență totală", "Flux audio: Sănătos"
         ),
         Language::Turkish => lang_pack!(
-            "Basit", "Geliştirici", "Mikrofon", "Sanal Çıkış", "Monitör (Çıkış Kontrolü)", "Canlı Monitör", "Dil",
+            "Basit", "Geliştirici", "Mikrofon", "Sanal Çıkış", "Monitör (Çıkış Kontrolü)", "Canlı Monitör", "Yumuşak Göstergeler", "Monitör Sessiz: Sanal Çıkış ile aynı", "Dil",
             "Kaydet", "Geri Al", "Varsayılan", "Tepsiye Küçült", "Kaydedilmedi",
             "Mikrofon Giriş Seviyesi", "İşlenmiş Son Çıkış",
             "İdeal Konuşma Alanı (-24 ile -12 dBFS)", "İdeal Çıkış Alanı (-12 ile -3 dBFS)",
             "Gürültü Eşiği", "Gürültü azaltmanın devreye gireceği seviyeyi belirler.",
-            "-1.0 dBFS Tepe Sınırı", "Kazanç Azaltma", "Hece",
+            "-1.0 dBFS Tepe Sınırı", "Kazanç Azaltma", "Ortalama Ses Seviyesi",
             "Kazanç", "Normal konuşma yeşil alana gelene kadar artırın (-24 ile -12 dBFS).",
             "Gürültü Azaltma", "Duraklamalarda fan, klima ve trafik uğultusunu keser.",
             "YZ Ses İzolasyonu", "Konuşmayı arka plan gürültüsünden ayırır. İpucu: Şarkıda kapatın.",
@@ -546,15 +552,15 @@ pub fn strings_for(lang: Language) -> Strings {
             "Örnek Kaydet (5s)", "Durdur", "İşlenmiş Örneği Oynat", "Orijinal Örneği Oynat",
             "WAV Test Masası", "Sentetik Gürültü Mikseri", "Gürültü Seviyesi", "Tanılama", "DSP Baypas",
             "İşlenmiş Testi Oynat", "Orijinal Testi Oynat", "Testi Durdur",
-            "Giriş", "Çıkış", "kare", "DSP Gecikmesi", "Toplam Gecikme", "Kesintiler"
+            "Giriş", "Çıkış", "kare", "DSP Gecikmesi", "Toplam Gecikme", "Ses Akışı: Sağlıklı"
         ),
         Language::Swedish => lang_pack!(
-            "Enkel", "Utvecklare", "Mikrofon", "Virtuell utgång", "Monitor (Utgångstest)", "Livemedhörning", "Språk",
+            "Enkel", "Utvecklare", "Mikrofon", "Virtuell utgång", "Monitor (Utgångstest)", "Livemedhörning", "Mjuka mätare", "Monitor tystad: samma som Virtuell utgång", "Språk",
             "Spara", "Återställ", "Standard", "Till fältet", "Osparad",
             "Mikrofonnivå (efter gain)", "Slutlig bearbetad utgång",
             "Idealt talområde (-24 till -12 dBFS)", "Idealt utområde (-12 till -3 dBFS)",
             "Bruströskel", "Anger nivån där brusreducering aktiveras.",
-            "-1.0 dBFS Tak", "Gainreduktion", "Stavelse",
+            "-1.0 dBFS Tak", "Gainreduktion", "Genomsnittlig röstvolym",
             "Förstärkning", "Höj tills normalt tal hamnar i gröna zonen (-24 till -12 dBFS).",
             "Brusreducering", "Skär bort fläkt-, AC- och trafikbuller i pauser.",
             "AI-röstisolering", "Isolerar tal från bakgrundsljud. Tips: stäng AV vid sång.",
@@ -563,15 +569,15 @@ pub fn strings_for(lang: Language) -> Strings {
             "Spela in prov (5s)", "Stopp", "Spela bearbetat prov", "Spela originalprov",
             "WAV-testbänk", "Syntetisk brusmixer", "Brusvolym", "Diagnostik", "Kringgå DSP",
             "Spela bearbetat test", "Spela originaltest", "Stoppa test",
-            "Ingång", "Utgång", "bildrutor", "DSP-latens", "Total latens", "Avbrott"
+            "Ingång", "Utgång", "bildrutor", "DSP-latens", "Total latens", "Ljudström: Frisk"
         ),
         Language::Norwegian => lang_pack!(
-            "Enkel", "Utvikler", "Mikrofon", "Virtuell utgang", "Monitor (Utgangssjekk)", "Direkte monitor", "Språk",
+            "Enkel", "Utvikler", "Mikrofon", "Virtuell utgang", "Monitor (Utgangssjekk)", "Direkte monitor", "Myke målere", "Monitor dempet: lik Virtuell utgang", "Språk",
             "Lagre", "Tilbakestill", "Standard", "Til systemfelt", "Ulagret",
             "Mikrofonnivå (etter gain)", "Endelig behandlet utgang",
             "Ideell talesone (-24 til -12 dBFS)", "Ideell utgangssone (-12 til -3 dBFS)",
             "Støyterskel", "Setter nivået der støyreduksjon slår inn.",
-            "-1.0 dBFS Toppgrense", "Gainreduksjon", "Stavelse",
+            "-1.0 dBFS Toppgrense", "Gainreduksjon", "Gjennomsnittlig stemmevolum",
             "Forsterkning", "Øk til vanlig tale ligger i grønn sone (-24 til -12 dBFS).",
             "Støyreduksjon", "Kutter vifte-, AC- og trafikkstøy i pauser.",
             "AI-stemmeisolering", "Isolerer tale fra bakgrunnsstøy. Tips: slå AV ved sang.",
@@ -580,15 +586,15 @@ pub fn strings_for(lang: Language) -> Strings {
             "Ta opp prøve (5s)", "Stopp", "Spill behandlet prøve", "Spill originalprøve",
             "WAV-testbenk", "Syntetisk støymikser", "Støyvolum", "Diagnostikk", "Omgå DSP",
             "Spill behandlet test", "Spill originaltest", "Stopp test",
-            "Inngang", "Utgang", "rammer", "DSP-latens", "Total latens", "Brudd"
+            "Inngang", "Utgang", "rammer", "DSP-latens", "Total latens", "Lydstrøm: Sunn"
         ),
         Language::Danish => lang_pack!(
-            "Simpel", "Udvikler", "Mikrofon", "Virtuel udgang", "Monitor (Udgangstjek)", "Live-monitor", "Sprog",
+            "Simpel", "Udvikler", "Mikrofon", "Virtuel udgang", "Monitor (Udgangstjek)", "Live-monitor", "Bløde målere", "Monitor dæmpet: samme som Virtuel udgang", "Sprog",
             "Gem", "Fortryd", "Standard", "Til bakke", "Ikke gemt",
             "Mikrofonniveau (efter gain)", "Endelig behandlet udgang",
             "Ideel talezone (-24 til -12 dBFS)", "Ideel udgangszone (-12 til -3 dBFS)",
             "Støjtærskel", "Angiver niveauet hvor støjreduktion aktiveres.",
-            "-1.0 dBFS Loft", "Gainreduktion", "Stavelse",
+            "-1.0 dBFS Loft", "Gainreduktion", "Gennemsnitlig stemmelydstyrke",
             "Forstærkning", "Skru op til normal tale lander i grøn zone (-24 til -12 dBFS).",
             "Støjreduktion", "Fjerner blæser-, AC- og trafikstøj i pauser.",
             "AI-stemmeisolering", "Isolerer tale fra baggrundsstøj. Tip: slå FRA ved sang.",
@@ -597,15 +603,15 @@ pub fn strings_for(lang: Language) -> Strings {
             "Optag prøve (5s)", "Stop", "Afspil behandlet prøve", "Afspil original prøve",
             "WAV-testbænk", "Syntetisk støjmixer", "Støjvolumen", "Diagnostik", "Omgå DSP",
             "Afspil behandlet test", "Afspil original test", "Stop test",
-            "Indgang", "Udgang", "rammer", "DSP-forsinkelse", "Samlet forsinkelse", "Udfald"
+            "Indgang", "Udgang", "rammer", "DSP-forsinkelse", "Samlet forsinkelse", "Lydstrøm: Sund"
         ),
         Language::Finnish => lang_pack!(
-            "Yksinkertainen", "Kehittäjä", "Mikrofoni", "Virtuaalilähtö", "Monitori (Lähdön tarkistus)", "Live-kuuntelu", "Kieli",
+            "Yksinkertainen", "Kehittäjä", "Mikrofoni", "Virtuaalilähtö", "Monitori (Lähdön tarkistus)", "Live-kuuntelu", "Pehmeät mittarit", "Monitori mykistetty: sama kuin Virtuaalilähtö", "Kieli",
             "Tallenna", "Palauta", "Oletus", "Ilmaisinalueelle", "Tallentamaton",
             "Mikrofonitaso (vahvistuksen jälkeen)", "Käsitelty lähtö",
             "Ihanteellinen puhealue (-24…-12 dBFS)", "Ihanteellinen lähtöalue (-12…-3 dBFS)",
             "Kohinakynnys", "Asettaa tason, jolla kohinanvaimennus aktivoituu.",
-            "-1.0 dBFS Huippuraja", "Vahvistuksen vaimennus", "Tavu",
+            "-1.0 dBFS Huippuraja", "Vahvistuksen vaimennus", "Puheen keskimääräinen voimakkuus",
             "Vahvistus", "Nosta kunnes normaali puhe osuu vihreälle alueelle (-24…-12 dBFS).",
             "Kohinanvaimennus", "Leikkaa tuuletin-, ilmastointi- ja liikennemelun tauoilla.",
             "Tekoäly-äänieristys", "Eristää puheen taustamelusta. Vinkki: sammuta laulaessa.",
@@ -614,15 +620,15 @@ pub fn strings_for(lang: Language) -> Strings {
             "Tallenna näyte (5s)", "Pysäytä", "Toista käsitelty näyte", "Toista alkuperäinen näyte",
             "WAV-testipenkki", "Synteettinen kohinamikseri", "Kohinan voimakkuus", "Diagnostiikka", "Ohita DSP",
             "Toista käsitelty testi", "Toista alkuperäinen testi", "Pysäytä testi",
-            "Tulo", "Lähtö", "näytettä", "DSP-viive", "Kokonaisviive", "Katkokset"
+            "Tulo", "Lähtö", "näytettä", "DSP-viive", "Kokonaisviive", "Äänivirta: Terve"
         ),
         Language::Greek => lang_pack!(
-            "Απλή", "Προγραμματιστής", "Μικρόφωνο", "Εικονική έξοδος", "Μόνιτορ (Έλεγχος εξόδου)", "Ζωντανή ακρόαση", "Γλώσσα",
+            "Απλή", "Προγραμματιστής", "Μικρόφωνο", "Εικονική έξοδος", "Μόνιτορ (Έλεγχος εξόδου)", "Ζωντανή ακρόαση", "Ομαλοί μετρητές", "Μόνιτορ σε σίγαση: ίδιο με Εικονική έξοδο", "Γλώσσα",
             "Αποθήκευση", "Επαναφορά", "Προεπιλογή", "Ελαχιστοποίηση", "Μη αποθηκευμένο",
             "Επίπεδο εισόδου (μετά το gain)", "Τελική επεξεργασμένη έξοδος",
             "Ιδανική ζώνη ομιλίας (-24 έως -12 dBFS)", "Ιδανική ζώνη εξόδου (-12 έως -3 dBFS)",
             "Κατώφλι θορύβου", "Ορίζει το επίπεδο ενεργοποίησης της μείωσης θορύβου.",
-            "Όριο -1.0 dBFS", "Μείωση απολαβής", "Συλλαβή",
+            "Όριο -1.0 dBFS", "Μείωση απολαβής", "Μέσος όρος έντασης φωνής",
             "Ενίσχυση", "Αυξήστε ώσπου η κανονική ομιλία να μπει στην πράσινη ζώνη (-24 έως -12 dBFS).",
             "Μείωση θορύβου", "Κόβει ανεμιστήρα, κλιματιστικό και θόρυβο δρόμου στις παύσεις.",
             "Απομόνωση φωνής AI", "Απομονώνει την ομιλία από τον θόρυβο. Συμβουλή: κλείστε στο τραγούδι.",
@@ -631,15 +637,15 @@ pub fn strings_for(lang: Language) -> Strings {
             "Εγγραφή δείγματος (5δ)", "Διακοπή", "Αναπαραγωγή επεξεργασμένου", "Αναπαραγωγή πρωτότυπου",
             "Πάγκος δοκιμών WAV", "Μίκτης συνθετικού θορύβου", "Ένταση θορύβου", "Διαγνωστικά", "Παράκαμψη DSP",
             "Αναπαραγωγή επεξεργασμένου τεστ", "Αναπαραγωγή πρωτότυπου τεστ", "Διακοπή τεστ",
-            "Είσοδος", "Έξοδος", "καρέ", "Καθυστέρηση DSP", "Συνολική καθυστέρηση", "Διακοπές"
+            "Είσοδος", "Έξοδος", "καρέ", "Καθυστέρηση DSP", "Συνολική καθυστέρηση", "Ροή ήχου: Υγιής"
         ),
         Language::Indonesian => lang_pack!(
-            "Sederhana", "Pengembang", "Mikrofon", "Output Virtual", "Monitor (Cek Output)", "Monitor Langsung", "Bahasa",
+            "Sederhana", "Pengembang", "Mikrofon", "Output Virtual", "Monitor (Cek Output)", "Monitor Langsung", "Meter Halus", "Monitor Dibisukan: Sama dengan Output Virtual", "Bahasa",
             "Simpan", "Kembalikan", "Default", "Ke Baki", "Belum disimpan",
             "Level Input Mikrofon", "Output Akhir Terproses",
             "Zona Bicara Ideal (-24 hingga -12 dBFS)", "Zona Output Ideal (-12 hingga -3 dBFS)",
             "Ambang Derau", "Menentukan level aktifnya pengurangan derau.",
-            "Batas Puncak -1.0 dBFS", "Pengurangan Gain", "Suku Kata",
+            "Batas Puncak -1.0 dBFS", "Pengurangan Gain", "Rata-rata Volume Suara",
             "Gain", "Naikkan hingga suara normal masuk ke zona hijau (-24 hingga -12 dBFS).",
             "Pengurang Derau", "Memotong suara kipas, AC, dan jalan saat jeda.",
             "Isolasi Suara AI", "Memisahkan suara dari bising latar. Tip: matikan saat bernyanyi.",
@@ -648,15 +654,15 @@ pub fn strings_for(lang: Language) -> Strings {
             "Rekam Sampel (5d)", "Hentikan", "Putar Sampel Terproses", "Putar Sampel Asli",
             "Meja Uji WAV", "Pencampur Derau Sintetis", "Volume Derau", "Diagnostik", "Bypass DSP",
             "Putar Uji Terproses", "Putar Uji Asli", "Hentikan Uji",
-            "Input", "Output", "frame", "Latensi DSP", "Total Latensi", "Putus-putus"
+            "Input", "Output", "frame", "Latensi DSP", "Total Latensi", "Aliran Audio: Sehat"
         ),
         Language::Malay => lang_pack!(
-            "Ringkas", "Pembangun", "Mikrofon", "Output Maya", "Monitor (Semakan Output)", "Monitor Langsung", "Bahasa",
+            "Ringkas", "Pembangun", "Mikrofon", "Output Maya", "Monitor (Semakan Output)", "Monitor Langsung", "Meter Lancar", "Monitor Dibisukan: Sama dengan Output Maya", "Bahasa",
             "Simpan", "Pulihkan", "Lalai", "Ke Dulang", "Belum disimpan",
             "Aras Input Mikrofon", "Output Akhir Diproses",
             "Zon Pertuturan Ideal (-24 hingga -12 dBFS)", "Zon Output Ideal (-12 hingga -3 dBFS)",
             "Ambang Hingar", "Menetapkan aras pengurangan hingar bermula.",
-            "Had Puncak -1.0 dBFS", "Pengurangan Gandaan", "Suku Kata",
+            "Had Puncak -1.0 dBFS", "Pengurangan Gandaan", "Purata Kelantangan Suara",
             "Gandaan", "Naikkan sehingga pertuturan biasa berada di zon hijau (-24 hingga -12 dBFS).",
             "Pengurangan Hingar", "Membuang bunyi kipas, penghawa dingin dan trafik semasa jeda.",
             "Pengasingan Suara AI", "Mengasingkan pertuturan daripada hingar. Tip: matikan ketika menyanyi.",
@@ -665,15 +671,15 @@ pub fn strings_for(lang: Language) -> Strings {
             "Rakam Sampel (5s)", "Henti", "Main Sampel Diproses", "Main Sampel Asal",
             "Meja Ujian WAV", "Pengadun Hingar Sintetik", "Tahap Hingar", "Diagnostik", "Pintas DSP",
             "Main Ujian Diproses", "Main Ujian Asal", "Henti Ujian",
-            "Input", "Output", "bingkai", "Kependaman DSP", "Jumlah Kependaman", "Gangguan"
+            "Input", "Output", "bingkai", "Kependaman DSP", "Jumlah Kependaman", "Aliran Audio: Sihat"
         ),
         Language::Vietnamese => lang_pack!(
-            "Đơn giản", "Nhà phát triển", "Mic đầu vào", "Đầu ra ảo", "Kiểm âm (Kiểm tra đầu ra)", "Nghe trực tiếp", "Ngôn ngữ",
+            "Đơn giản", "Nhà phát triển", "Mic đầu vào", "Đầu ra ảo", "Kiểm âm (Kiểm tra đầu ra)", "Nghe trực tiếp", "Làm mượt thước đo", "Đã tắt kiểm âm: Trùng với Đầu ra ảo", "Ngôn ngữ",
             "Lưu cài đặt", "Hoàn tác", "Mặc định", "Thu nhỏ khay", "Chưa lưu",
             "Mức mic đầu vào (sau khuếch đại)", "Đầu ra đã xử lý",
             "Vùng nói lý tưởng (-24 đến -12 dBFS)", "Vùng đầu ra lý tưởng (-12 đến -3 dBFS)",
             "Ngưỡng nhiễu", "Đặt mức kích hoạt giảm nhiễu nền.",
-            "Trần đỉnh -1.0 dBFS", "Giảm khuếch đại", "Âm tiết",
+            "Trần đỉnh -1.0 dBFS", "Giảm khuếch đại", "Âm lượng giọng nói trung bình",
             "Khuếch đại", "Tăng đến khi giọng nói thường nằm trong vùng xanh (-24 đến -12 dBFS).",
             "Giảm nhiễu", "Cắt tiếng quạt, điều hòa và xe cộ khi tạm dừng.",
             "Tách giọng AI", "Tách giọng nói khỏi tạp âm. Mẹo: TẮT khi hát hoặc chơi nhạc cụ.",
@@ -682,15 +688,15 @@ pub fn strings_for(lang: Language) -> Strings {
             "Ghi mẫu (5s)", "Dừng", "Phát mẫu đã xử lý", "Phát mẫu gốc",
             "Bàn kiểm thử WAV", "Bộ trộn nhiễu tổng hợp", "Mức nhiễu", "Chẩn đoán", "Bỏ qua DSP",
             "Phát thử đã xử lý", "Phát thử bản gốc", "Dừng phát thử",
-            "Đầu vào", "Đầu ra", "khung", "Độ trễ DSP", "Tổng độ trễ", "Mất khung"
+            "Đầu vào", "Đầu ra", "khung", "Độ trễ DSP", "Tổng độ trễ", "Luồng âm thanh: Ổn định"
         ),
         Language::Filipino => lang_pack!(
-            "Simple", "Developer", "Mikropono", "Virtual Output", "Monitor (Suri ng Output)", "Live Monitor", "Wika",
+            "Simple", "Developer", "Mikropono", "Virtual Output", "Monitor (Suri ng Output)", "Live Monitor", "Makinis na Metro", "Naka-mute ang Monitor: Kapareho ng Virtual Output", "Wika",
             "I-save", "Ibalik", "Default", "I-minimize sa Tray", "Hindi pa na-save",
             "Antas ng Input (Pagkatapos ng Gain)", "Huling Naprosesong Output",
             "Tamang Sona ng Boses (-24 hanggang -12 dBFS)", "Tamang Sona ng Output (-12 hanggang -3 dBFS)",
             "Hangganan ng Ingay", "Itinatakda kung kailan gagana ang bawas-ingay.",
-            "-1.0 dBFS Peak Cap", "Bawas sa Gain", "Pantig",
+            "-1.0 dBFS Peak Cap", "Bawas sa Gain", "Karaniwang Lakas ng Boses",
             "Gain", "Itaas hanggang umabot ang normal na boses sa berdeng sona (-24 hanggang -12 dBFS).",
             "Bawas-Ingay", "Binabawasan ang ugong ng bentilador, aircon, at trapiko sa paghinto.",
             "AI Voice Isolation", "Inihihiwalay ang boses sa ingay. Tip: I-OFF kapag kumakanta.",
@@ -699,15 +705,15 @@ pub fn strings_for(lang: Language) -> Strings {
             "Mag-record (5s)", "Ihinto", "I-play ang Naproseso", "I-play ang Orihinal",
             "WAV Test Bench", "Synthetic Noise Mixer", "Antas ng Ingay", "Diagnostics", "I-bypass ang DSP",
             "I-play ang Naprosesong Test", "I-play ang Orihinal na Test", "Ihinto ang Test",
-            "Input", "Output", "frames", "DSP Latency", "Kabuuang Latency", "Xruns"
+            "Input", "Output", "frames", "DSP Latency", "Kabuuang Latency", "Daloy ng Audio: Maayos"
         ),
         Language::Japanese => lang_pack!(
-            "シンプル", "開発者", "入力マイク", "仮想出力", "モニター (出力確認)", "ライブモニター", "言語",
+            "シンプル", "開発者", "入力マイク", "仮想出力", "モニター (出力確認)", "ライブモニター", "メーター平滑化", "モニター消音中: 仮想出力と同一デバイス", "言語",
             "設定を保存", "元に戻す", "初期値に戻す", "トレイに最小化", "未保存",
             "マイク入力レベル (ゲイン後)", "最終処理出力",
             "理想的な音声ゾーン (-24 ～ -12 dBFS)", "理想的な出力ゾーン (-12 ～ -3 dBFS)",
             "ノイズしきい値", "ノイズ低減が動作し始めるゲイン後のレベルを設定します。",
-            "-1.0 dBFS ピーク上限", "ゲインリダクション", "音節",
+            "-1.0 dBFS ピーク上限", "ゲインリダクション", "音声ボリューム平均",
             "ゲイン", "通常の会話が緑の理想ゾーン (-24 ～ -12 dBFS) に入るよう調整します。",
             "ノイズ低減", "発話の合間のファン・空調・道路騒音を抑えます。",
             "AI音声分離", "背景ノイズから声を分離します。ヒント: 歌唱・演奏時はOFF推奨。",
@@ -716,15 +722,15 @@ pub fn strings_for(lang: Language) -> Strings {
             "サンプル録音 (5秒)", "停止", "処理後サンプルを再生", "元サンプルを再生",
             "WAVテストベンチ", "合成ノイズミキサー", "ノイズ音量", "診断情報", "DSPバイパス",
             "処理後テスト再生", "元テスト音声を再生", "テスト再生を停止",
-            "入力", "出力", "フレーム", "DSP遅延", "合計遅延", "音飛び"
+            "入力", "出力", "フレーム", "DSP遅延", "合計遅延", "音声ストリーム: 正常"
         ),
         Language::Korean => lang_pack!(
-            "간편", "개발자", "입력 마이크", "가상 출력", "모니터 (출력 확인)", "실시간 모니터", "언어",
+            "간편", "개발자", "입력 마이크", "가상 출력", "모니터 (출력 확인)", "실시간 모니터", "부드러운 미터", "모니터 음소거: 가상 출력과 동일", "언어",
             "설정 저장", "되돌리기", "기본값 복원", "트레이로 최소화", "저장 안 됨",
             "마이크 입력 레벨 (게인 후)", "최종 처리 출력",
             "이상적인 음성 구간 (-24 ~ -12 dBFS)", "이상적인 출력 구간 (-12 ~ -3 dBFS)",
             "노이즈 임계값", "배경 노이즈 감소가 작동하는 게인 후 레벨을 설정합니다.",
-            "-1.0 dBFS 피크 제한", "게인 감소", "음절",
+            "-1.0 dBFS 피크 제한", "게인 감소", "음성 볼륨 평균",
             "게인", "평소 말소리가 녹색 구간(-24 ~ -12 dBFS)에 들어오도록 조절하세요.",
             "노이즈 감소", "말 사이의 팬, 에어컨, 도로 소음을 줄여줍니다.",
             "AI 음성 분리", "배경 소음에서 목소리를 분리합니다. 팁: 노래할 때는 끄세요.",
@@ -733,15 +739,15 @@ pub fn strings_for(lang: Language) -> Strings {
             "샘플 녹음 (5초)", "중지", "처리된 샘플 재생", "원본 샘플 재생",
             "WAV 테스트 벤치", "합성 노이즈 믹서", "노이즈 볼륨", "진단", "DSP 바이패스",
             "처리된 테스트 재생", "원본 테스트 재생", "테스트 중지",
-            "입력", "출력", "프레임", "DSP 지연", "총 지연", "버퍼 누락"
+            "입력", "출력", "프레임", "DSP 지연", "총 지연", "오디오 스트림: 정상"
         ),
         Language::ChineseSimplified => lang_pack!(
-            "简洁", "开发者", "输入麦克风", "虚拟输出", "监听（输出检查）", "实时监听", "语言",
+            "简洁", "开发者", "输入麦克风", "虚拟输出", "监听（输出检查）", "实时监听", "平滑电平表", "监听已静音：与虚拟输出相同", "语言",
             "保存设置", "撤销更改", "恢复默认", "最小化到托盘", "未保存",
             "麦克风输入电平（增益后）", "最终处理输出",
             "理想语音区 (-24 至 -12 dBFS)", "理想输出区 (-12 至 -3 dBFS)",
             "噪声阈值", "设置增益后触发背景降噪的电平阈值。",
-            "-1.0 dBFS 峰值上限", "增益衰减", "音节",
+            "-1.0 dBFS 峰值上限", "增益衰减", "人声音量平均值",
             "增益", "调高直至正常说话落在绿色理想语音区 (-24 至 -12 dBFS)。",
             "降噪", "在停顿期间削减风扇、空调和交通低频噪声。",
             "AI 人声隔离", "从背景噪声中分离人声。提示：唱歌或演奏乐器时请关闭。",
@@ -750,15 +756,15 @@ pub fn strings_for(lang: Language) -> Strings {
             "录制样本 (5秒)", "停止", "播放处理后样本", "播放原始样本",
             "WAV 测试台", "合成噪声混音器", "噪声电平", "诊断信息", "旁路 DSP",
             "播放处理后测试", "播放原始测试", "停止测试",
-            "输入", "输出", "帧", "DSP 延迟", "总延迟", "欠载次数"
+            "输入", "输出", "帧", "DSP 延迟", "总延迟", "音频流：正常"
         ),
         Language::ChineseTraditional => lang_pack!(
-            "簡潔", "開發者", "輸入麥克風", "虛擬輸出", "監聽（輸出檢查）", "即時監聽", "語言",
+            "簡潔", "開發者", "輸入麥克風", "虛擬輸出", "監聽（輸出檢查）", "即時監聽", "平滑電平表", "監聽已靜音：與虛擬輸出相同", "語言",
             "儲存設定", "還原變更", "恢復預設", "最小化到系統匣", "未儲存",
             "麥克風輸入電平（增益後）", "最終處理輸出",
             "理想語音區 (-24 至 -12 dBFS)", "理想輸出區 (-12 至 -3 dBFS)",
             "雜訊閾值", "設定增益後觸發背景降噪的電平閾值。",
-            "-1.0 dBFS 峰值上限", "增益衰減", "音節",
+            "-1.0 dBFS 峰值上限", "增益衰減", "人聲音量平均值",
             "增益", "調高直到正常說話落在綠色理想語音區 (-24 至 -12 dBFS)。",
             "降噪", "在停頓期間削減風扇、冷氣與交通低頻雜訊。",
             "AI 人聲隔離", "從背景雜訊中分離人聲。提示：唱歌或演奏樂器時請關閉。",
@@ -767,7 +773,7 @@ pub fn strings_for(lang: Language) -> Strings {
             "錄製樣本 (5秒)", "停止", "播放處理後樣本", "播放原始樣本",
             "WAV 測試台", "合成雜訊混音器", "雜訊電平", "診斷資訊", "旁路 DSP",
             "播放處理後測試", "播放原始測試", "停止測試",
-            "輸入", "輸出", "影格", "DSP 延遲", "總延遲", "欠載次數"
+            "輸入", "輸出", "影格", "DSP 延遲", "總延遲", "音訊串流：正常"
         ),
     }
 }

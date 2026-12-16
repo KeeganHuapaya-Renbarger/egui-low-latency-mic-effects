@@ -6,4 +6,5 @@ pub mod config;
 pub mod dsp;
 pub mod fonts;
 pub mod i18n;
+pub mod icon;
 pub mod noise;

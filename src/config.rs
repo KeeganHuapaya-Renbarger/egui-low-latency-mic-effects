@@ -15,6 +15,7 @@ pub struct AppConfig {
     pub output_device: Option<String>,
     pub monitor_device: Option<String>,
     pub live_monitor_enabled: bool,
+    pub smooth_meters: bool,
     pub language: Language,
     pub window_size: [f32; 2],
     pub dsp: DspConfig,
@@ -27,6 +28,7 @@ impl Default for AppConfig {
             output_device: None,
             monitor_device: None,
             live_monitor_enabled: true,
+            smooth_meters: true,
             language: Language::English,
             window_size: [920.0, 640.0],
             dsp: DspConfig::default(),
@@ -128,6 +130,33 @@ impl ConfigManager {
     pub fn save_live_monitor_only(&mut self, enabled: bool) -> Result<(), String> {
         self.active.live_monitor_enabled = enabled;
         self.saved.live_monitor_enabled = enabled;
+        self.write_saved_only()
+    }
+
+    /// Immediately persist `smooth_meters` to disk without overwriting previously saved audio settings.
+    pub fn save_smooth_meters_only(&mut self, smooth: bool) -> Result<(), String> {
+        self.active.smooth_meters = smooth;
+        self.saved.smooth_meters = smooth;
+        self.write_saved_only()
+    }
+
+    /// Immediately persist selected device names to disk without overwriting previously saved DSP settings.
+    pub fn save_devices_only(
+        &mut self,
+        input: Option<String>,
+        output: Option<String>,
+        monitor: Option<String>,
+    ) -> Result<(), String> {
+        self.active.input_device = input.clone();
+        self.active.output_device = output.clone();
+        self.active.monitor_device = monitor.clone();
+        self.saved.input_device = input;
+        self.saved.output_device = output;
+        self.saved.monitor_device = monitor;
+        self.write_saved_only()
+    }
+
+    fn write_saved_only(&self) -> Result<(), String> {
         if let Some(parent) = self.path.parent() {
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }

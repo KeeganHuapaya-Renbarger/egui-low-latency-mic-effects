@@ -9,27 +9,12 @@ use tray_icon::{Icon as TrayIconImage, MouseButton, TrayIconBuilder, TrayIconEve
 use egui_low_latency_mic_cleanup::app::{MicCleanupApp, TrayEvent};
 use egui_low_latency_mic_cleanup::audio::WasapiAudioEngine;
 use egui_low_latency_mic_cleanup::config::ConfigManager;
-
-const APP_ICO_BYTES: &[u8] = include_bytes!("../assets/app.ico");
-
-fn load_icon_rgba() -> (Vec<u8>, u32, u32) {
-    if APP_ICO_BYTES.len() >= 62 + 32 * 32 * 4 {
-        let raw = &APP_ICO_BYTES[62..62 + 32 * 32 * 4];
-        let mut rgba = Vec::with_capacity(32 * 32 * 4);
-        for row in (0..32).rev() {
-            let start = row * 32 * 4;
-            for px in raw[start..start + 32 * 4].as_chunks::<4>().0 {
-                rgba.extend_from_slice(&[px[2], px[1], px[0], px[3]]);
-            }
-        }
-        return (rgba, 32, 32);
-    }
-    (vec![200; 32 * 32 * 4], 32, 32)
-}
+use egui_low_latency_mic_cleanup::icon::generate_icon_rgba;
 
 fn main() -> eframe::Result<()> {
     let cfg_mgr = ConfigManager::load_or_default();
-    let (rgba, w, h) = load_icon_rgba();
+    let win_rgba = generate_icon_rgba(256);
+    let tray_rgba = generate_icon_rgba(32);
 
     // System tray with ONLY two items: Open and Quit
     let tray_menu = Menu::new();
@@ -41,7 +26,7 @@ fn main() -> eframe::Result<()> {
     let open_id = open_item.id().clone();
     let quit_id = quit_item.id().clone();
 
-    let tray_icon = TrayIconImage::from_rgba(rgba.clone(), w, h)
+    let tray_icon = TrayIconImage::from_rgba(tray_rgba, 32, 32)
         .ok()
         .and_then(|icon| {
             TrayIconBuilder::new()
@@ -106,9 +91,9 @@ fn main() -> eframe::Result<()> {
         .with_inner_size(win_size)
         .with_min_inner_size([760.0, 520.0])
         .with_icon(egui::IconData {
-            rgba,
-            width: w,
-            height: h,
+            rgba: win_rgba,
+            width: 256,
+            height: 256,
         });
 
     let native_options = build_native_options(viewport);
