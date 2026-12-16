@@ -1,10 +1,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use std::sync::mpsc;
+use std::sync::{mpsc, Arc, Mutex};
 
 use eframe::egui;
 use tray_icon::menu::{Menu, MenuEvent, MenuItem};
-use tray_icon::{Icon as TrayIconImage, TrayIconBuilder};
+use tray_icon::{Icon as TrayIconImage, MouseButton, TrayIconBuilder, TrayIconEvent};
 
 use egui_low_latency_mic_cleanup::app::{MicCleanupApp, TrayEvent};
 use egui_low_latency_mic_cleanup::audio::WasapiAudioEngine;
@@ -13,14 +13,12 @@ use egui_low_latency_mic_cleanup::config::ConfigManager;
 const APP_ICO_BYTES: &[u8] = include_bytes!("../assets/app.ico");
 
 fn load_icon_rgba() -> (Vec<u8>, u32, u32) {
-    // Parse 32x32 uncompressed RGBA DIB from our generated .ico (header=22 bytes + BITMAPINFOHEADER=40 bytes)
     if APP_ICO_BYTES.len() >= 62 + 32 * 32 * 4 {
         let raw = &APP_ICO_BYTES[62..62 + 32 * 32 * 4];
         let mut rgba = Vec::with_capacity(32 * 32 * 4);
         for row in (0..32).rev() {
             let start = row * 32 * 4;
             for px in raw[start..start + 32 * 4].as_chunks::<4>().0 {
-                // ICO DIB is BGRA -> convert to RGBA
                 rgba.extend_from_slice(&[px[2], px[1], px[0], px[3]]);
             }
         }
@@ -55,16 +53,46 @@ fn main() -> eframe::Result<()> {
         });
 
     let (tray_tx, tray_rx) = mpsc::channel();
-    std::thread::spawn(move || {
-        while let Ok(event) = MenuEvent::receiver().recv() {
+    let ctx_slot: Arc<Mutex<Option<egui::Context>>> = Arc::new(Mutex::new(None));
+
+    // Immediate event-driven tray wake-up so Open & Quit respond instantaneously even when hidden
+    {
+        let tx = tray_tx.clone();
+        let slot = Arc::clone(&ctx_slot);
+        MenuEvent::set_event_handler(Some(Arc::new(move |event: MenuEvent| {
             if event.id == open_id {
-                let _ = tray_tx.send(TrayEvent::Open);
+                let _ = tx.send(TrayEvent::Open);
             } else if event.id == quit_id {
-                let _ = tray_tx.send(TrayEvent::Quit);
-                break;
+                let _ = tx.send(TrayEvent::Quit);
             }
-        }
-    });
+            if let Ok(guard) = slot.lock() {
+                if let Some(ctx) = &*guard {
+                    ctx.request_repaint();
+                }
+            }
+        })));
+    }
+    {
+        let tx = tray_tx;
+        let slot = Arc::clone(&ctx_slot);
+        TrayIconEvent::set_event_handler(Some(move |event: TrayIconEvent| {
+            if matches!(
+                event,
+                TrayIconEvent::DoubleClick { .. }
+                    | TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        ..
+                    }
+            ) {
+                let _ = tx.send(TrayEvent::Open);
+                if let Ok(guard) = slot.lock() {
+                    if let Some(ctx) = &*guard {
+                        ctx.request_repaint();
+                    }
+                }
+            }
+        }));
+    }
 
     let audio = WasapiAudioEngine::new(
         cfg_mgr.active.input_device.as_deref(),
@@ -88,7 +116,17 @@ fn main() -> eframe::Result<()> {
     let res = eframe::run_native(
         "egui-low-latency-mic-cleanup",
         native_options,
-        Box::new(move |cc| Ok(Box::new(MicCleanupApp::new(cc, cfg_mgr, Box::new(audio), Some(tray_rx))))),
+        Box::new(move |cc| {
+            if let Ok(mut guard) = ctx_slot.lock() {
+                *guard = Some(cc.egui_ctx.clone());
+            }
+            Ok(Box::new(MicCleanupApp::new(
+                cc,
+                cfg_mgr,
+                Box::new(audio),
+                Some(tray_rx),
+            )))
+        }),
     );
 
     // Clicking X cleanly stops audio streams (via Drop), removes tray icon, and exits completely

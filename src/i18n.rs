@@ -125,6 +125,7 @@ pub struct Strings {
     pub input_mic: &'static str,
     pub output_cable: &'static str,
     pub monitor_output: &'static str,
+    pub live_monitor: &'static str,
     pub language: &'static str,
     pub save_settings: &'static str,
     pub revert: &'static str,
@@ -176,6 +177,7 @@ const EN: Strings = Strings {
     input_mic: "Input Mic",
     output_cable: "Virtual Output",
     monitor_output: "Monitor (Output Check)",
+    live_monitor: "Live Monitor",
     language: "Language",
     save_settings: "Save Settings",
     revert: "Revert",
@@ -186,8 +188,8 @@ const EN: Strings = Strings {
     meter_output_title: "Final Processed Output",
     ideal_speech_zone: "Ideal Speech Zone (-24 to -12 dBFS)",
     ideal_output_zone: "Ideal Output Zone (-12 to -3 dBFS)",
-    noise_threshold: "Noise Threshold",
-    noise_threshold_hint: "Sets the post-gain level where background noise reduction engages.",
+    noise_threshold: "Cutoff Threshold",
+    noise_threshold_hint: "Downward noise gate: cuts room hiss and keyboard clicks below this level.",
     peak_cap_marker: "-1.0 dBFS Peak Cap",
     gain_reduction: "Gain Reduction",
     speaking_avg: "Syllable",
@@ -223,7 +225,7 @@ const EN: Strings = Strings {
 
 macro_rules! lang_pack {
     (
-        $tab_simple:expr, $tab_dev:expr, $in_mic:expr, $out_cable:expr, $mon_out:expr, $lang:expr,
+        $tab_simple:expr, $tab_dev:expr, $in_mic:expr, $out_cable:expr, $mon_out:expr, $live_mon:expr, $lang:expr,
         $save:expr, $revert:expr, $reset:expr, $tray:expr, $unsaved:expr,
         $m_in:expr, $m_out:expr, $z_in:expr, $z_out:expr, $n_thresh:expr, $n_thresh_h:expr,
         $cap:expr, $gr:expr, $avg:expr,
@@ -239,6 +241,7 @@ macro_rules! lang_pack {
             input_mic: $in_mic,
             output_cable: $out_cable,
             monitor_output: $mon_out,
+            live_monitor: $live_mon,
             language: $lang,
             save_settings: $save,
             revert: $revert,
@@ -291,7 +294,7 @@ pub fn strings_for(lang: Language) -> Strings {
     match lang {
         Language::English => EN,
         Language::German => lang_pack!(
-            "Einfach", "Entwickler", "Eingangsmikrofon", "Virtueller Ausgang", "Monitor (Ausgangsprüfung)", "Sprache",
+            "Einfach", "Entwickler", "Eingangsmikrofon", "Virtueller Ausgang", "Monitor (Ausgangsprüfung)", "Live-Monitor", "Sprache",
             "Speichern", "Zurücksetzen", "Standard", "In Tray minimieren", "Ungespeichert",
             "Mikrofonpegel (nach Gain)", "Verarbeiteter Ausgang",
             "Idealer Sprachbereich (-24 bis -12 dBFS)", "Idealer Ausgangsbereich (-12 bis -3 dBFS)",
@@ -308,7 +311,7 @@ pub fn strings_for(lang: Language) -> Strings {
             "Eingang", "Ausgang", "Frames", "DSP-Latenz", "Gesamtlatenz", "Aussetzer"
         ),
         Language::French => lang_pack!(
-            "Simple", "Développeur", "Micro d'entrée", "Sortie virtuelle", "Moniteur (Test de sortie)", "Langue",
+            "Simple", "Développeur", "Micro d'entrée", "Sortie virtuelle", "Moniteur (Test de sortie)", "Écoute en direct", "Langue",
             "Enregistrer", "Rétablir", "Par défaut", "Réduire dans la barre", "Non enregistré",
             "Niveau micro (post-gain)", "Sortie finale traitée",
             "Zone vocale idéale (-24 à -12 dBFS)", "Zone de sortie idéale (-12 à -3 dBFS)",
@@ -325,7 +328,7 @@ pub fn strings_for(lang: Language) -> Strings {
             "Entrée", "Sortie", "trames", "Latence DSP", "Latence totale", "Décrochages"
         ),
         Language::Dutch => lang_pack!(
-            "Eenvoudig", "Ontwikkelaar", "Invoermicrofoon", "Virtuele uitvoer", "Monitor (Uitvoercontrole)", "Taal",
+            "Eenvoudig", "Ontwikkelaar", "Invoermicrofoon", "Virtuele uitvoer", "Monitor (Uitvoercontrole)", "Live-monitor", "Taal",
             "Opslaan", "Herstellen", "Standaard", "Naar systeemvak", "Niet opgeslagen",
             "Microfoonniveau (na gain)", "Verwerkte uitgang",
             "Ideale spraakzone (-24 tot -12 dBFS)", "Ideale uitgangszone (-12 tot -3 dBFS)",
@@ -342,7 +345,7 @@ pub fn strings_for(lang: Language) -> Strings {
             "Invoer", "Uitvoer", "frames", "DSP-latentie", "Totale latentie", "Xruns"
         ),
         Language::Catalan => lang_pack!(
-            "Simple", "Desenvolupador", "Micròfon d'entrada", "Sortida virtual", "Monitor (Comprovació)", "Idioma",
+            "Simple", "Desenvolupador", "Micròfon d'entrada", "Sortida virtual", "Monitor (Comprovació)", "Monitor en directe", "Idioma",
             "Desa", "Reverteix", "Per defecte", "Minimitza a la safata", "Sense desar",
             "Nivell d'entrada (post-guany)", "Sortida final processada",
             "Zona ideal de veu (-24 a -12 dBFS)", "Zona ideal de sortida (-12 a -3 dBFS)",
@@ -359,7 +362,7 @@ pub fn strings_for(lang: Language) -> Strings {
             "Entrada", "Sortida", "fotogrames", "Latència DSP", "Latència total", "Talls"
         ),
         Language::Spanish => lang_pack!(
-            "Simple", "Desarrollador", "Micrófono", "Salida virtual", "Monitor (Prueba de salida)", "Idioma",
+            "Simple", "Desarrollador", "Micrófono", "Salida virtual", "Monitor (Prueba de salida)", "Monitor en vivo", "Idioma",
             "Guardar", "Revertir", "Predeterminado", "Minimizar a bandeja", "Sin guardar",
             "Nivel de entrada (post-ganancia)", "Salida final procesada",
             "Zona ideal de voz (-24 a -12 dBFS)", "Zona ideal de salida (-12 a -3 dBFS)",
@@ -376,7 +379,7 @@ pub fn strings_for(lang: Language) -> Strings {
             "Entrada", "Salida", "muestras", "Latencia DSP", "Latencia total", "Cortes"
         ),
         Language::Italian => lang_pack!(
-            "Semplice", "Sviluppatore", "Microfono", "Uscita virtuale", "Monitor (Controllo uscita)", "Lingua",
+            "Semplice", "Sviluppatore", "Microfono", "Uscita virtuale", "Monitor (Controllo uscita)", "Monitor dal vivo", "Lingua",
             "Salva", "Ripristina", "Predefiniti", "Riduci a icona", "Non salvato",
             "Livello ingresso (post-gain)", "Uscita finale elaborata",
             "Zona voce ideale (-24 a -12 dBFS)", "Zona uscita ideale (-12 a -3 dBFS)",
@@ -393,7 +396,7 @@ pub fn strings_for(lang: Language) -> Strings {
             "Ingresso", "Uscita", "frame", "Latenza DSP", "Latenza totale", "Interruzioni"
         ),
         Language::Portuguese => lang_pack!(
-            "Simples", "Desenvolvedor", "Microfone", "Saída virtual", "Monitor (Teste de saída)", "Idioma",
+            "Simples", "Desenvolvedor", "Microfone", "Saída virtual", "Monitor (Teste de saída)", "Monitor ao vivo", "Idioma",
             "Salvar", "Reverter", "Padrão", "Minimizar para bandeja", "Não salvo",
             "Nível de entrada (pós-ganho)", "Saída final processada",
             "Zona ideal de voz (-24 a -12 dBFS)", "Zona ideal de saída (-12 a -3 dBFS)",
@@ -410,7 +413,7 @@ pub fn strings_for(lang: Language) -> Strings {
             "Entrada", "Saída", "quadros", "Latência DSP", "Latência total", "Falhas"
         ),
         Language::Polish => lang_pack!(
-            "Prosty", "Deweloper", "Mikrofon", "Wyjście wirtualne", "Monitor (Odsłuch testowy)", "Język",
+            "Prosty", "Deweloper", "Mikrofon", "Wyjście wirtualne", "Monitor (Odsłuch testowy)", "Odsłuch na żywo", "Język",
             "Zapisz", "Przywróć", "Domyślne", "Do zasobnika", "Niezapisane",
             "Poziom wejścia (po wzmocnieniu)", "Wyjście końcowe",
             "Idealna strefa mowy (-24 do -12 dBFS)", "Idealna strefa wyjścia (-12 do -3 dBFS)",
@@ -427,7 +430,7 @@ pub fn strings_for(lang: Language) -> Strings {
             "Wejście", "Wyjście", "klatek", "Opóźnienie DSP", "Łączne opóźnienie", "Zacięcia"
         ),
         Language::Russian => lang_pack!(
-            "Простой", "Разработчик", "Микрофон", "Виртуальный выход", "Монитор (Проверка)", "Язык",
+            "Простой", "Разработчик", "Микрофон", "Виртуальный выход", "Монитор (Проверка)", "Живой монитор", "Язык",
             "Сохранить", "Отменить", "Сброс", "В трей", "Не сохранено",
             "Уровень входа (после усиления)", "Итоговый выход",
             "Идеальная зона речи (-24…-12 dBFS)", "Идеальная зона выхода (-12…-3 dBFS)",
@@ -444,7 +447,7 @@ pub fn strings_for(lang: Language) -> Strings {
             "Вход", "Выход", "сэмплов", "Задержка DSP", "Общая задержка", "Срывы"
         ),
         Language::Ukrainian => lang_pack!(
-            "Простий", "Розробник", "Мікрофон", "Віртуальний вихід", "Монітор (Перевірка)", "Мова",
+            "Простий", "Розробник", "Мікрофон", "Віртуальний вихід", "Монітор (Перевірка)", "Живий монітор", "Мова",
             "Зберегти", "Скасувати", "За замовчуванням", "У трей", "Не збережено",
             "Рівень входу (після підсилення)", "Кінцевий вихід",
             "Ідеальна зона мови (-24…-12 dBFS)", "Ідеальна зона виходу (-12…-3 dBFS)",
@@ -461,7 +464,7 @@ pub fn strings_for(lang: Language) -> Strings {
             "Вхід", "Вихід", "кадрів", "Затримка DSP", "Загальна затримка", "Збої"
         ),
         Language::Belarusian => lang_pack!(
-            "Просты", "Распрацоўшчык", "Мікрафон", "Віртуальны выхад", "Манітор (Праверка)", "Мова",
+            "Просты", "Распрацоўшчык", "Мікрафон", "Віртуальны выхад", "Манітор (Праверка)", "Жывы манітор", "Мова",
             "Захаваць", "Аднавіць", "Па змаўчанні", "У трэй", "Не захавана",
             "Узровень уваходу (пасля ўзмацнення)", "Выніковы выхад",
             "Ідэальная зона маўлення (-24…-12 dBFS)", "Ідэальная зона выхаду (-12…-3 dBFS)",
@@ -478,7 +481,7 @@ pub fn strings_for(lang: Language) -> Strings {
             "Уваход", "Выхад", "кадраў", "Затрымка DSP", "Агульная затрымка", "Збоі"
         ),
         Language::Czech => lang_pack!(
-            "Jednoduchý", "Vývojář", "Mikrofon", "Virtuální výstup", "Monitor (Kontrola)", "Jazyk",
+            "Jednoduchý", "Vývojář", "Mikrofon", "Virtuální výstup", "Monitor (Kontrola)", "Živý odposlech", "Jazyk",
             "Uložit", "Vrátit", "Výchozí", "Do lišty", "Neuloženo",
             "Vstupní úroveň (po zesílení)", "Zpracovaný výstup",
             "Ideální zóna řeči (-24 až -12 dBFS)", "Ideální výstupní zóna (-12 až -3 dBFS)",
@@ -495,7 +498,7 @@ pub fn strings_for(lang: Language) -> Strings {
             "Vstup", "Výstup", "snímků", "Latence DSP", "Celková latence", "Výpadky"
         ),
         Language::Hungarian => lang_pack!(
-            "Egyszerű", "Fejlesztő", "Mikrofon", "Virtuális kimenet", "Monitor (Ellenőrzés)", "Nyelv",
+            "Egyszerű", "Fejlesztő", "Mikrofon", "Virtuális kimenet", "Monitor (Ellenőrzés)", "Élő monitor", "Nyelv",
             "Mentés", "Visszaállítás", "Alapértelmezett", "Tálcára", "Nincs mentve",
             "Bemeneti szint (erősítés után)", "Feldolgozott kimenet",
             "Ideális beszédzóna (-24 és -12 dBFS között)", "Ideális kimeneti zóna (-12 és -3 dBFS között)",
@@ -512,7 +515,7 @@ pub fn strings_for(lang: Language) -> Strings {
             "Bemenet", "Kimenet", "képkocka", "DSP késleltetés", "Teljes késleltetés", "Kihagyások"
         ),
         Language::Romanian => lang_pack!(
-            "Simplu", "Dezvoltator", "Microfon", "Ieșire virtuală", "Monitor (Verificare)", "Limbă",
+            "Simplu", "Dezvoltator", "Microfon", "Ieșire virtuală", "Monitor (Verificare)", "Monitor live", "Limbă",
             "Salvează", "Anulează", "Implicit", "În bară", "Nesalvat",
             "Nivel intrare (după amplificare)", "Ieșire finală procesată",
             "Zonă ideală voce (-24 la -12 dBFS)", "Zonă ideală ieșire (-12 la -3 dBFS)",
@@ -529,7 +532,7 @@ pub fn strings_for(lang: Language) -> Strings {
             "Intrare", "Ieșire", "cadre", "Latență DSP", "Latență totală", "Întreruperi"
         ),
         Language::Turkish => lang_pack!(
-            "Basit", "Geliştirici", "Mikrofon", "Sanal Çıkış", "Monitör (Çıkış Kontrolü)", "Dil",
+            "Basit", "Geliştirici", "Mikrofon", "Sanal Çıkış", "Monitör (Çıkış Kontrolü)", "Canlı Monitör", "Dil",
             "Kaydet", "Geri Al", "Varsayılan", "Tepsiye Küçült", "Kaydedilmedi",
             "Mikrofon Giriş Seviyesi", "İşlenmiş Son Çıkış",
             "İdeal Konuşma Alanı (-24 ile -12 dBFS)", "İdeal Çıkış Alanı (-12 ile -3 dBFS)",
@@ -546,7 +549,7 @@ pub fn strings_for(lang: Language) -> Strings {
             "Giriş", "Çıkış", "kare", "DSP Gecikmesi", "Toplam Gecikme", "Kesintiler"
         ),
         Language::Swedish => lang_pack!(
-            "Enkel", "Utvecklare", "Mikrofon", "Virtuell utgång", "Monitor (Utgångstest)", "Språk",
+            "Enkel", "Utvecklare", "Mikrofon", "Virtuell utgång", "Monitor (Utgångstest)", "Livemedhörning", "Språk",
             "Spara", "Återställ", "Standard", "Till fältet", "Osparad",
             "Mikrofonnivå (efter gain)", "Slutlig bearbetad utgång",
             "Idealt talområde (-24 till -12 dBFS)", "Idealt utområde (-12 till -3 dBFS)",
@@ -563,7 +566,7 @@ pub fn strings_for(lang: Language) -> Strings {
             "Ingång", "Utgång", "bildrutor", "DSP-latens", "Total latens", "Avbrott"
         ),
         Language::Norwegian => lang_pack!(
-            "Enkel", "Utvikler", "Mikrofon", "Virtuell utgang", "Monitor (Utgangssjekk)", "Språk",
+            "Enkel", "Utvikler", "Mikrofon", "Virtuell utgang", "Monitor (Utgangssjekk)", "Direkte monitor", "Språk",
             "Lagre", "Tilbakestill", "Standard", "Til systemfelt", "Ulagret",
             "Mikrofonnivå (etter gain)", "Endelig behandlet utgang",
             "Ideell talesone (-24 til -12 dBFS)", "Ideell utgangssone (-12 til -3 dBFS)",
@@ -580,7 +583,7 @@ pub fn strings_for(lang: Language) -> Strings {
             "Inngang", "Utgang", "rammer", "DSP-latens", "Total latens", "Brudd"
         ),
         Language::Danish => lang_pack!(
-            "Simpel", "Udvikler", "Mikrofon", "Virtuel udgang", "Monitor (Udgangstjek)", "Sprog",
+            "Simpel", "Udvikler", "Mikrofon", "Virtuel udgang", "Monitor (Udgangstjek)", "Live-monitor", "Sprog",
             "Gem", "Fortryd", "Standard", "Til bakke", "Ikke gemt",
             "Mikrofonniveau (efter gain)", "Endelig behandlet udgang",
             "Ideel talezone (-24 til -12 dBFS)", "Ideel udgangszone (-12 til -3 dBFS)",
@@ -597,7 +600,7 @@ pub fn strings_for(lang: Language) -> Strings {
             "Indgang", "Udgang", "rammer", "DSP-forsinkelse", "Samlet forsinkelse", "Udfald"
         ),
         Language::Finnish => lang_pack!(
-            "Yksinkertainen", "Kehittäjä", "Mikrofoni", "Virtuaalilähtö", "Monitori (Lähdön tarkistus)", "Kieli",
+            "Yksinkertainen", "Kehittäjä", "Mikrofoni", "Virtuaalilähtö", "Monitori (Lähdön tarkistus)", "Live-kuuntelu", "Kieli",
             "Tallenna", "Palauta", "Oletus", "Ilmaisinalueelle", "Tallentamaton",
             "Mikrofonitaso (vahvistuksen jälkeen)", "Käsitelty lähtö",
             "Ihanteellinen puhealue (-24…-12 dBFS)", "Ihanteellinen lähtöalue (-12…-3 dBFS)",
@@ -614,7 +617,7 @@ pub fn strings_for(lang: Language) -> Strings {
             "Tulo", "Lähtö", "näytettä", "DSP-viive", "Kokonaisviive", "Katkokset"
         ),
         Language::Greek => lang_pack!(
-            "Απλή", "Προγραμματιστής", "Μικρόφωνο", "Εικονική έξοδος", "Μόνιτορ (Έλεγχος εξόδου)", "Γλώσσα",
+            "Απλή", "Προγραμματιστής", "Μικρόφωνο", "Εικονική έξοδος", "Μόνιτορ (Έλεγχος εξόδου)", "Ζωντανή ακρόαση", "Γλώσσα",
             "Αποθήκευση", "Επαναφορά", "Προεπιλογή", "Ελαχιστοποίηση", "Μη αποθηκευμένο",
             "Επίπεδο εισόδου (μετά το gain)", "Τελική επεξεργασμένη έξοδος",
             "Ιδανική ζώνη ομιλίας (-24 έως -12 dBFS)", "Ιδανική ζώνη εξόδου (-12 έως -3 dBFS)",
@@ -631,7 +634,7 @@ pub fn strings_for(lang: Language) -> Strings {
             "Είσοδος", "Έξοδος", "καρέ", "Καθυστέρηση DSP", "Συνολική καθυστέρηση", "Διακοπές"
         ),
         Language::Indonesian => lang_pack!(
-            "Sederhana", "Pengembang", "Mikrofon", "Output Virtual", "Monitor (Cek Output)", "Bahasa",
+            "Sederhana", "Pengembang", "Mikrofon", "Output Virtual", "Monitor (Cek Output)", "Monitor Langsung", "Bahasa",
             "Simpan", "Kembalikan", "Default", "Ke Baki", "Belum disimpan",
             "Level Input Mikrofon", "Output Akhir Terproses",
             "Zona Bicara Ideal (-24 hingga -12 dBFS)", "Zona Output Ideal (-12 hingga -3 dBFS)",
@@ -648,7 +651,7 @@ pub fn strings_for(lang: Language) -> Strings {
             "Input", "Output", "frame", "Latensi DSP", "Total Latensi", "Putus-putus"
         ),
         Language::Malay => lang_pack!(
-            "Ringkas", "Pembangun", "Mikrofon", "Output Maya", "Monitor (Semakan Output)", "Bahasa",
+            "Ringkas", "Pembangun", "Mikrofon", "Output Maya", "Monitor (Semakan Output)", "Monitor Langsung", "Bahasa",
             "Simpan", "Pulihkan", "Lalai", "Ke Dulang", "Belum disimpan",
             "Aras Input Mikrofon", "Output Akhir Diproses",
             "Zon Pertuturan Ideal (-24 hingga -12 dBFS)", "Zon Output Ideal (-12 hingga -3 dBFS)",
@@ -665,7 +668,7 @@ pub fn strings_for(lang: Language) -> Strings {
             "Input", "Output", "bingkai", "Kependaman DSP", "Jumlah Kependaman", "Gangguan"
         ),
         Language::Vietnamese => lang_pack!(
-            "Đơn giản", "Nhà phát triển", "Mic đầu vào", "Đầu ra ảo", "Kiểm âm (Kiểm tra đầu ra)", "Ngôn ngữ",
+            "Đơn giản", "Nhà phát triển", "Mic đầu vào", "Đầu ra ảo", "Kiểm âm (Kiểm tra đầu ra)", "Nghe trực tiếp", "Ngôn ngữ",
             "Lưu cài đặt", "Hoàn tác", "Mặc định", "Thu nhỏ khay", "Chưa lưu",
             "Mức mic đầu vào (sau khuếch đại)", "Đầu ra đã xử lý",
             "Vùng nói lý tưởng (-24 đến -12 dBFS)", "Vùng đầu ra lý tưởng (-12 đến -3 dBFS)",
@@ -682,7 +685,7 @@ pub fn strings_for(lang: Language) -> Strings {
             "Đầu vào", "Đầu ra", "khung", "Độ trễ DSP", "Tổng độ trễ", "Mất khung"
         ),
         Language::Filipino => lang_pack!(
-            "Simple", "Developer", "Mikropono", "Virtual Output", "Monitor (Suri ng Output)", "Wika",
+            "Simple", "Developer", "Mikropono", "Virtual Output", "Monitor (Suri ng Output)", "Live Monitor", "Wika",
             "I-save", "Ibalik", "Default", "I-minimize sa Tray", "Hindi pa na-save",
             "Antas ng Input (Pagkatapos ng Gain)", "Huling Naprosesong Output",
             "Tamang Sona ng Boses (-24 hanggang -12 dBFS)", "Tamang Sona ng Output (-12 hanggang -3 dBFS)",
@@ -699,7 +702,7 @@ pub fn strings_for(lang: Language) -> Strings {
             "Input", "Output", "frames", "DSP Latency", "Kabuuang Latency", "Xruns"
         ),
         Language::Japanese => lang_pack!(
-            "シンプル", "開発者", "入力マイク", "仮想出力", "モニター (出力確認)", "言語",
+            "シンプル", "開発者", "入力マイク", "仮想出力", "モニター (出力確認)", "ライブモニター", "言語",
             "設定を保存", "元に戻す", "初期値に戻す", "トレイに最小化", "未保存",
             "マイク入力レベル (ゲイン後)", "最終処理出力",
             "理想的な音声ゾーン (-24 ～ -12 dBFS)", "理想的な出力ゾーン (-12 ～ -3 dBFS)",
@@ -716,7 +719,7 @@ pub fn strings_for(lang: Language) -> Strings {
             "入力", "出力", "フレーム", "DSP遅延", "合計遅延", "音飛び"
         ),
         Language::Korean => lang_pack!(
-            "간편", "개발자", "입력 마이크", "가상 출력", "모니터 (출력 확인)", "언어",
+            "간편", "개발자", "입력 마이크", "가상 출력", "모니터 (출력 확인)", "실시간 모니터", "언어",
             "설정 저장", "되돌리기", "기본값 복원", "트레이로 최소화", "저장 안 됨",
             "마이크 입력 레벨 (게인 후)", "최종 처리 출력",
             "이상적인 음성 구간 (-24 ~ -12 dBFS)", "이상적인 출력 구간 (-12 ~ -3 dBFS)",
@@ -733,7 +736,7 @@ pub fn strings_for(lang: Language) -> Strings {
             "입력", "출력", "프레임", "DSP 지연", "총 지연", "버퍼 누락"
         ),
         Language::ChineseSimplified => lang_pack!(
-            "简洁", "开发者", "输入麦克风", "虚拟输出", "监听（输出检查）", "语言",
+            "简洁", "开发者", "输入麦克风", "虚拟输出", "监听（输出检查）", "实时监听", "语言",
             "保存设置", "撤销更改", "恢复默认", "最小化到托盘", "未保存",
             "麦克风输入电平（增益后）", "最终处理输出",
             "理想语音区 (-24 至 -12 dBFS)", "理想输出区 (-12 至 -3 dBFS)",
@@ -750,7 +753,7 @@ pub fn strings_for(lang: Language) -> Strings {
             "输入", "输出", "帧", "DSP 延迟", "总延迟", "欠载次数"
         ),
         Language::ChineseTraditional => lang_pack!(
-            "簡潔", "開發者", "輸入麥克風", "虛擬輸出", "監聽（輸出檢查）", "語言",
+            "簡潔", "開發者", "輸入麥克風", "虛擬輸出", "監聽（輸出檢查）", "即時監聽", "語言",
             "儲存設定", "還原變更", "恢復預設", "最小化到系統匣", "未儲存",
             "麥克風輸入電平（增益後）", "最終處理輸出",
             "理想語音區 (-24 至 -12 dBFS)", "理想輸出區 (-12 至 -3 dBFS)",

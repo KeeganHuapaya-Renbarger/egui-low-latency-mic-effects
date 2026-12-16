@@ -84,6 +84,8 @@ pub trait AudioBackend {
     fn play_recorded_raw(&mut self);
     fn play_developer_buffer(&mut self, samples_48k: Vec<f32>, processed: bool, dev_config: DspConfig);
     fn stop_developer_playback(&mut self);
+    fn set_live_monitor(&mut self, enabled: bool);
+    fn clear_recorded_samples(&mut self);
     fn snapshot(&self) -> AudioSnapshot;
 }
 
@@ -93,14 +95,17 @@ enum ControlMsg {
     SetBypass(bool),
     StartRecord,
     StopRecorder,
+    ClearRecorded,
 }
 
 #[derive(Clone, Copy)]
 enum MonitorMsg {
     SetDsp(DspConfig),
     SetBypass(bool),
+    SetLiveMonitor(bool),
     PlayRecorded { processed: bool },
     Stop,
+    ClearRecorded,
 }
 
 struct DevPlayMsg {
@@ -166,6 +171,7 @@ pub struct WasapiAudioEngine {
     diagnostics: AudioDiagnostics,
     current_config: DspConfig,
     bypass_dsp: bool,
+    live_monitor_effective: bool,
 }
 
 impl WasapiAudioEngine {
@@ -190,6 +196,7 @@ impl WasapiAudioEngine {
             diagnostics: AudioDiagnostics::default(),
             current_config: config,
             bypass_dsp: false,
+            live_monitor_effective: true,
         };
         engine.select_devices(input_name, output_name, monitor_name);
         engine
@@ -308,6 +315,7 @@ impl AudioBackend for WasapiAudioEngine {
         };
 
         let (audio_prod, mut audio_cons) = HeapRb::<f32>::new(RING_CAP).split();
+        let (mut mon_live_prod, mut mon_live_cons) = HeapRb::<f32>::new(RING_CAP).split();
         let (ctrl_prod, mut ctrl_cons) = HeapRb::<ControlMsg>::new(64).split();
         let (mon_prod, mut mon_cons) = HeapRb::<MonitorMsg>::new(64).split();
         let (dev_prod, mut dev_cons) = HeapRb::<DevPlayMsg>::new(8).split();
@@ -383,6 +391,17 @@ impl AudioBackend for WasapiAudioEngine {
                                 .recorder_state
                                 .store(RecorderState::Idle as u32, Ordering::Relaxed);
                         }
+                    }
+                    ControlMsg::ClearRecorded => {
+                        rec_active = false;
+                        rec_len = 0;
+                        rec_raw_48k.fill(0.0);
+                        rec_proc_48k.fill(0.0);
+                        telem_out.recorded_len.store(0, Ordering::Relaxed);
+                        telem_out.has_recording.store(false, Ordering::Relaxed);
+                        telem_out
+                            .recorder_state
+                            .store(RecorderState::Idle as u32, Ordering::Relaxed);
                     }
                 }
             }
@@ -466,6 +485,9 @@ impl AudioBackend for WasapiAudioEngine {
                 .store(snap.total_gain_reduction_db.to_bits(), Ordering::Relaxed);
 
             let copy_len = out_n.min(frames_needed);
+            for &sample in out_scratch[..copy_len].iter() {
+                let _ = mon_live_prod.try_push(sample);
+            }
             out_buf[..copy_len * out_channels].fill(0.0);
             for (i, &sample) in out_scratch[..copy_len].iter().enumerate() {
                 for ch in 0..out_channels {
@@ -504,6 +526,7 @@ impl AudioBackend for WasapiAudioEngine {
                 let mut mon_dev_buf: Option<DevPlayMsg> = None;
                 let mut mon_dev_pos: usize = 0;
                 let mut mon_bypass = self.bypass_dsp;
+                let mut mon_live_enabled = self.live_monitor_effective;
                 let telem_mon = Arc::clone(&self.telemetry);
 
                 let mon_cb = move |out_buf: &mut [f32]| {
@@ -514,6 +537,7 @@ impl AudioBackend for WasapiAudioEngine {
                         match msg {
                             MonitorMsg::SetDsp(c) => mon_dsp.set_config(c),
                             MonitorMsg::SetBypass(b) => mon_bypass = b,
+                            MonitorMsg::SetLiveMonitor(en) => mon_live_enabled = en,
                             MonitorMsg::PlayRecorded { processed } => {
                                 if mon_rec.is_some() {
                                     mon_play_processed = processed;
@@ -540,6 +564,16 @@ impl AudioBackend for WasapiAudioEngine {
                                         .recorder_state
                                         .store(RecorderState::Idle as u32, Ordering::Relaxed);
                                 }
+                            }
+                            MonitorMsg::ClearRecorded => {
+                                mon_play_active = false;
+                                mon_dev_buf = None;
+                                mon_pos = 0;
+                                mon_dev_pos = 0;
+                                mon_rec = None;
+                                telem_mon
+                                    .recorder_state
+                                    .store(RecorderState::Idle as u32, Ordering::Relaxed);
                             }
                         }
                     }
@@ -609,6 +643,14 @@ impl AudioBackend for WasapiAudioEngine {
                                     .store(RecorderState::Idle as u32, Ordering::Relaxed);
                             }
                         }
+                    } else if mon_live_enabled {
+                        let avail = mon_live_cons.occupied_len().min(out_cap);
+                        for s in mon_scratch[..avail].iter_mut() {
+                            *s = mon_live_cons.try_pop().unwrap_or(0.0);
+                        }
+                        out_n = avail;
+                    } else {
+                        while mon_live_cons.try_pop().is_some() {}
                     }
 
                     let copy_len = out_n.min(frames_needed);
@@ -700,6 +742,16 @@ impl AudioBackend for WasapiAudioEngine {
 
     fn stop_developer_playback(&mut self) {
         self.push_mon(MonitorMsg::Stop);
+    }
+
+    fn set_live_monitor(&mut self, enabled: bool) {
+        self.live_monitor_effective = enabled;
+        self.push_mon(MonitorMsg::SetLiveMonitor(enabled));
+    }
+
+    fn clear_recorded_samples(&mut self) {
+        self.push_ctrl(ControlMsg::ClearRecorded);
+        self.push_mon(MonitorMsg::ClearRecorded);
     }
 
     fn snapshot(&self) -> AudioSnapshot {

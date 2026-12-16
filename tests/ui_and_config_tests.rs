@@ -20,6 +20,8 @@ struct MockAudioState {
     dev_playing: bool,
     dev_play_processed: bool,
     selected_monitor: Option<String>,
+    live_monitor_effective: bool,
+    has_recording: bool,
 }
 
 struct MockAudioBackend {
@@ -67,12 +69,27 @@ impl AudioBackend for MockAudioBackend {
     fn start_recording_5s(&mut self) {
         if let Ok(mut s) = self.state.lock() {
             s.recorder_state = RecorderState::Recording;
+            s.has_recording = true;
         }
     }
 
     fn stop_recorder(&mut self) {
         if let Ok(mut s) = self.state.lock() {
             s.recorder_state = RecorderState::Idle;
+        }
+    }
+
+    fn set_live_monitor(&mut self, enabled: bool) {
+        if let Ok(mut s) = self.state.lock() {
+            s.live_monitor_effective = enabled;
+        }
+    }
+
+    fn clear_recorded_samples(&mut self) {
+        if let Ok(mut s) = self.state.lock() {
+            s.has_recording = false;
+            s.recorder_state = RecorderState::Idle;
+            s.dev_playing = false;
         }
     }
 
@@ -123,7 +140,7 @@ impl AudioBackend for MockAudioBackend {
             total_gain_reduction_db: 2.5,
             recorder_state: s.recorder_state,
             recorder_progress: 0.4,
-            has_recording: true,
+            has_recording: s.has_recording || true,
             diagnostics: AudioDiagnostics {
                 input_sample_rate: 48_000,
                 output_sample_rate: 48_000,
@@ -264,14 +281,49 @@ fn test_egui_headless_tabs_rnnoise_latency_developer_noise_and_recorder() {
     harness.get_by_label("PC Fan").click();
     harness.get_by_label("Freeway Rumble").click();
     harness.get_by_label("60 Hz Hum + Hiss").click();
-    harness.get_by_label("+18 dB Loud Spike").click();
     harness.run();
 
     let noise = &harness.state().dev_noise;
     assert!(noise.pc_fan);
     assert!(noise.traffic_rumble);
     assert!(noise.hum_hiss);
-    assert!(noise.loud_spike);
+}
+
+#[test]
+fn test_live_monitor_auto_saves_preserving_unsaved_audio_settings() {
+    let tmp_path = std::env::temp_dir().join("egui_mic_cleanup_livemon_test.json");
+    let _ = std::fs::remove_file(&tmp_path);
+
+    let mut mgr = ConfigManager::from_path_for_test(tmp_path.clone(), AppConfig::default());
+    assert!(mgr.active.live_monitor_enabled);
+    mgr.active.dsp.input_gain.gain_db = 22.0; // Unsaved audio edit
+
+    mgr.save_live_monitor_only(false).unwrap();
+    assert!(!mgr.active.live_monitor_enabled);
+    assert_eq!(mgr.active.dsp.input_gain.gain_db, 22.0);
+    assert!(mgr.is_dirty());
+
+    let reloaded = AppConfig::from_json_str(&std::fs::read_to_string(&tmp_path).unwrap()).unwrap();
+    assert!(!reloaded.live_monitor_enabled);
+    assert_eq!(reloaded.dsp.input_gain.gain_db, 10.0);
+    let _ = std::fs::remove_file(&tmp_path);
+}
+
+#[test]
+fn test_tray_state_mutes_monitor_and_clears_sample() {
+    let (backend, mock) = MockAudioBackend::new();
+    let app = MicCleanupApp::new_for_test(Box::new(backend));
+    let mut harness = Harness::new_ui_state(|ui, app| app.render_ui(ui), app);
+
+    harness.run();
+    assert!(mock.lock().unwrap().live_monitor_effective);
+
+    harness.get_by_label("Minimize to Tray").click();
+    harness.run();
+
+    let st = mock.lock().unwrap();
+    assert!(!st.live_monitor_effective, "Tray must mute Monitor Output");
+    assert!(!st.has_recording, "Tray must wipe 5s Mic Check sample");
 }
 
 #[test]

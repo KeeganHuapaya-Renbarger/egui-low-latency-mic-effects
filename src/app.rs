@@ -7,13 +7,11 @@ use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke, Vec2};
 
 use crate::audio::{AudioBackend, AudioSnapshot, RecorderState};
 use crate::config::ConfigManager;
-use crate::dsp::expander::ExpanderConfig;
 use crate::dsp::{DspConfig, INTERNAL_SAMPLE_RATE};
 use crate::fonts::FontManager;
 use crate::i18n::{strings_for, Language, Strings};
 use crate::noise::{
     apply_gain_db, generate_electrical_hum_hiss, generate_pc_fan_ac, generate_traffic_rumble,
-    inject_loud_spike,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,7 +24,6 @@ pub enum ActiveTab {
 enum EditableSlider {
     Gain,
     NoiseThreshold,
-    NoiseReduction,
     AiIsolation,
     Compression,
     LimiterKnee,
@@ -38,7 +35,6 @@ pub struct DevNoiseState {
     pub pc_fan: bool,
     pub traffic_rumble: bool,
     pub hum_hiss: bool,
-    pub loud_spike: bool,
     /// Perceptual noise volume (`0.0` to `100.0`, default `20.0`).
     pub noise_percent: f32,
 }
@@ -49,7 +45,6 @@ impl Default for DevNoiseState {
             pc_fan: false,
             traffic_rumble: false,
             hum_hiss: false,
-            loud_spike: false,
             noise_percent: 20.0,
         }
     }
@@ -113,13 +108,14 @@ impl MicCleanupApp {
     pub fn new(
         cc: &eframe::CreationContext<'_>,
         config: ConfigManager,
-        audio: Box<dyn AudioBackend>,
+        mut audio: Box<dyn AudioBackend>,
         tray_rx: Option<Receiver<TrayEvent>>,
     ) -> Self {
         let mut fonts = FontManager::new();
         fonts.ensure_font_group(&cc.egui_ctx, config.active.language.font_group());
         cc.egui_ctx.set_visuals(egui::Visuals::dark());
 
+        audio.set_live_monitor(config.active.live_monitor_enabled);
         let input_devices = audio.list_input_devices();
         let output_devices = audio.list_output_devices();
         let wav_files = discover_wav_files();
@@ -149,8 +145,9 @@ impl MicCleanupApp {
     }
 
     /// Deterministic constructor for headless `egui_kittest` UI tests.
-    pub fn new_for_test(audio: Box<dyn AudioBackend>) -> Self {
+    pub fn new_for_test(mut audio: Box<dyn AudioBackend>) -> Self {
         let config = ConfigManager::from_config(crate::config::AppConfig::default());
+        audio.set_live_monitor(config.active.live_monitor_enabled);
         let input_devices = audio.list_input_devices();
         let output_devices = audio.list_output_devices();
         let wav_files = discover_wav_files();
@@ -218,15 +215,15 @@ impl MicCleanupApp {
                 }
             }
         }
-        if self.dev_noise.loud_spike {
-            inject_loud_spike(&mut buf, INTERNAL_SAMPLE_RATE, 18.0 + self.dev_input_trim_db);
-        }
 
         Some(buf)
     }
 
     fn enter_tray(&mut self, ctx: &egui::Context) {
         self.is_hidden_in_tray = true;
+        // Silence Monitor Output and wipe 5-second Mic Check sample buffer from memory
+        self.audio.set_live_monitor(false);
+        self.audio.clear_recorded_samples();
         self.wav_files.clear();
         self.wav_files.shrink_to_fit();
         self.fonts
@@ -237,6 +234,8 @@ impl MicCleanupApp {
 
     fn restore_from_tray(&mut self, ctx: &egui::Context) {
         self.is_hidden_in_tray = false;
+        self.audio
+            .set_live_monitor(self.config.active.live_monitor_enabled);
         if self.wav_files.is_empty() {
             self.wav_files = discover_wav_files();
         }
@@ -298,10 +297,10 @@ impl MicCleanupApp {
     }
 
     fn draw_header(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, s: &Strings, snap: &AudioSnapshot) {
-        ui.horizontal_wrapped(|ui| {
-            let mut changed_dev = false;
+        let mut changed_dev = false;
 
-            // 1. Input Mic selector
+        // Header Row 1: Input Mic + Virtual Output
+        ui.horizontal(|ui| {
             let in_lbl = ui.label(s.input_mic);
             let cur_in = self
                 .config
@@ -311,7 +310,7 @@ impl MicCleanupApp {
                 .unwrap_or_else(|| "Default".to_string());
             let in_combo = egui::ComboBox::from_id_salt("input_mic_combo")
                 .selected_text(&cur_in)
-                .width(125.0)
+                .width(220.0)
                 .show_ui(ui, |ui| {
                     for dev in &self.input_devices {
                         let selected = self.config.active.input_device.as_deref() == Some(dev.as_str());
@@ -323,7 +322,8 @@ impl MicCleanupApp {
                 });
             in_combo.response.labelled_by(in_lbl.id);
 
-            // 2. Virtual Output selector
+            ui.add_space(8.0);
+
             let out_lbl = ui.label(s.output_cable);
             let cur_out = self
                 .config
@@ -333,7 +333,7 @@ impl MicCleanupApp {
                 .unwrap_or_else(|| "Default".to_string());
             let out_combo = egui::ComboBox::from_id_salt("output_cable_combo")
                 .selected_text(&cur_out)
-                .width(125.0)
+                .width(220.0)
                 .show_ui(ui, |ui| {
                     for dev in &self.output_devices {
                         let selected = self.config.active.output_device.as_deref() == Some(dev.as_str());
@@ -344,8 +344,12 @@ impl MicCleanupApp {
                     }
                 });
             out_combo.response.labelled_by(out_lbl.id);
+        });
 
-            // 3. Monitor (Output Check) selector
+        ui.add_space(2.0);
+
+        // Header Row 2: Monitor (Output Check) + [Live Monitor] toggle + Language
+        ui.horizontal(|ui| {
             let mon_lbl = ui.label(s.monitor_output);
             let cur_mon = self
                 .config
@@ -355,7 +359,7 @@ impl MicCleanupApp {
                 .unwrap_or_else(|| "Default".to_string());
             let mon_combo = egui::ComboBox::from_id_salt("monitor_output_combo")
                 .selected_text(&cur_mon)
-                .width(125.0)
+                .width(200.0)
                 .show_ui(ui, |ui| {
                     for dev in &self.output_devices {
                         let selected = self.config.active.monitor_device.as_deref() == Some(dev.as_str());
@@ -367,20 +371,19 @@ impl MicCleanupApp {
                 });
             mon_combo.response.labelled_by(mon_lbl.id);
 
-            if changed_dev {
-                self.audio.select_devices(
-                    self.config.active.input_device.as_deref(),
-                    self.config.active.output_device.as_deref(),
-                    self.config.active.monitor_device.as_deref(),
-                );
+            let mut mon_on = self.config.active.live_monitor_enabled;
+            if ui.toggle_value(&mut mon_on, s.live_monitor).changed() {
+                let _ = self.config.save_live_monitor_only(mon_on);
+                self.audio.set_live_monitor(mon_on && !self.is_hidden_in_tray);
             }
 
-            // 29-Language dynamic selector (auto-saves language immediately on selection)
+            ui.add_space(8.0);
+
             let lang_lbl = ui.label(s.language);
             let mut picked_lang = None;
             let lang_resp = egui::ComboBox::from_id_salt("language_combo")
                 .selected_text(self.config.active.language.native_name())
-                .width(115.0)
+                .width(140.0)
                 .show_ui(ui, |ui| {
                     self.fonts.ensure_cjk_for_dropdown(ctx);
                     for &lang in &Language::ALL {
@@ -399,8 +402,17 @@ impl MicCleanupApp {
             }
         });
 
-        ui.add_space(4.0);
+        if changed_dev {
+            self.audio.select_devices(
+                self.config.active.input_device.as_deref(),
+                self.config.active.output_device.as_deref(),
+                self.config.active.monitor_device.as_deref(),
+            );
+        }
 
+        ui.add_space(2.0);
+
+        // Header Row 3: Tabs + Save / Revert / Reset / Minimize to Tray + Latency
         ui.horizontal(|ui| {
             if ui
                 .selectable_label(self.active_tab == ActiveTab::Simple, s.tab_simple)
@@ -573,41 +585,7 @@ impl MicCleanupApp {
 
         ui.add_space(4.0);
 
-        // 3. Row 3 (100% Full Window Width): Noise Reduction (0% to 100%)
-        ui.group(|ui| {
-            let mut macro_pct = self.config.active.dsp.expander.macro_percent();
-            let lbl = ui
-                .horizontal(|ui| {
-                    let l = ui.strong(s.noise_reduction_label);
-                    let formatted = format!("{:.0}%", macro_pct);
-                    if self.clickable_numeric_value(
-                        ui,
-                        EditableSlider::NoiseReduction,
-                        &mut macro_pct,
-                        0.0,
-                        100.0,
-                        formatted,
-                    ) {
-                        self.config.active.dsp.expander.threshold_dbfs =
-                            ExpanderConfig::threshold_from_macro_percent(macro_pct);
-                        dsp_changed = true;
-                    }
-                    l
-                })
-                .inner;
-            ui.spacing_mut().slider_width = (ui.available_width() - 8.0).max(120.0);
-            let resp = ui
-                .add(egui::Slider::new(&mut macro_pct, 0.0..=100.0).show_value(false))
-                .labelled_by(lbl.id);
-            if resp.changed() {
-                self.config.active.dsp.expander.threshold_dbfs =
-                    ExpanderConfig::threshold_from_macro_percent(macro_pct);
-                dsp_changed = true;
-            }
-            ui.small(s.noise_reduction_hint);
-        });
-
-        // 4. Row 4 (100% Full Window Width): AI Voice Isolation (0% to 85%) + [ON / OFF] toggle
+        // 3. Row 3 (100% Full Window Width): AI Voice Isolation (0% to 85%) + [ON / OFF] toggle
         ui.group(|ui| {
             let mut vad_pct = self.config.active.dsp.denoise.vad_threshold * 100.0;
             let lbl = ui
@@ -657,7 +635,7 @@ impl MicCleanupApp {
             ui.small(s.ai_isolation_hint);
         });
 
-        // 5. Row 5 (100% Full Window Width): Compression (1.5:1 to 6.0:1)
+        // 4. Row 4 (100% Full Window Width): Compression (1.5:1 to 6.0:1)
         ui.group(|ui| {
             let mut ratio_val = self.config.active.dsp.compressor.ratio;
             let lbl = ui
@@ -691,7 +669,7 @@ impl MicCleanupApp {
             ui.small(s.compression_hint);
         });
 
-        // 6. Row 6 (100% Full Window Width): Soft Knee & Peak Cap (0.0 to 12.0 dB | -1.0 dBFS)
+        // 5. Row 5 (100% Full Window Width): Soft Knee & Peak Cap (0.0 to 12.0 dB | -1.0 dBFS)
         ui.group(|ui| {
             let mut knee_val = self.config.active.dsp.limiter.knee_db;
             let lbl = ui
@@ -707,6 +685,7 @@ impl MicCleanupApp {
                         formatted,
                     ) {
                         self.config.active.dsp.limiter.knee_db = knee_val;
+                        self.config.active.dsp.compressor.knee_db = knee_val;
                         dsp_changed = true;
                     }
                     ui.label(format!("| {:.1} dBFS", self.config.active.dsp.limiter.ceiling_dbfs));
@@ -721,6 +700,7 @@ impl MicCleanupApp {
                 )
                 .labelled_by(lbl.id);
             if resp.changed() {
+                self.config.active.dsp.compressor.knee_db = self.config.active.dsp.limiter.knee_db;
                 dsp_changed = true;
             }
             ui.small(s.limiter_hint);
@@ -728,7 +708,7 @@ impl MicCleanupApp {
 
         ui.add_space(6.0);
 
-        // 7. Bottom Full-Width Bar — Final Processed Output
+        // 6. Bottom Full-Width Bar — Final Processed Output
         self.draw_output_meter_card(ui, s, snap);
 
         if dsp_changed {
@@ -794,7 +774,6 @@ impl MicCleanupApp {
                 ui.toggle_value(&mut self.dev_noise.pc_fan, "PC Fan");
                 ui.toggle_value(&mut self.dev_noise.traffic_rumble, "Freeway Rumble");
                 ui.toggle_value(&mut self.dev_noise.hum_hiss, "60 Hz Hum + Hiss");
-                ui.toggle_value(&mut self.dev_noise.loud_spike, "+18 dB Loud Spike");
             });
             ui.horizontal(|ui| {
                 ui.label(s.dev_noise_volume);

@@ -14,6 +14,7 @@ pub struct AppConfig {
     pub input_device: Option<String>,
     pub output_device: Option<String>,
     pub monitor_device: Option<String>,
+    pub live_monitor_enabled: bool,
     pub language: Language,
     pub window_size: [f32; 2],
     pub dsp: DspConfig,
@@ -25,6 +26,7 @@ impl Default for AppConfig {
             input_device: None,
             output_device: None,
             monitor_device: None,
+            live_monitor_enabled: true,
             language: Language::English,
             window_size: [920.0, 640.0],
             dsp: DspConfig::default(),
@@ -119,6 +121,19 @@ impl ConfigManager {
     /// Mark `active` as saved in memory without disk I/O (used in tests).
     pub fn mark_saved(&mut self) {
         self.saved = self.active.clone();
+    }
+
+    /// Immediately persist `live_monitor_enabled` to disk without overwriting previously saved
+    /// audio settings or clearing `is_dirty()` on unsaved audio edits.
+    pub fn save_live_monitor_only(&mut self, enabled: bool) -> Result<(), String> {
+        self.active.live_monitor_enabled = enabled;
+        self.saved.live_monitor_enabled = enabled;
+        if let Some(parent) = self.path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        let json = serde_json::to_string_pretty(&self.saved).map_err(|e| e.to_string())?;
+        std::fs::write(&self.path, json).map_err(|e| e.to_string())?;
+        Ok(())
     }
 
     /// Discard unsaved edits and restore `saved`.

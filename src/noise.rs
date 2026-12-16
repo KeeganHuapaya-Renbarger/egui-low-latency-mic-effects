@@ -187,21 +187,3 @@ pub fn generate_electrical_hum_hiss(
     normalize_rms_dbfs(&mut out, level_dbfs);
     out
 }
-
-/// Inject a transient vocal burst mid-sentence into an existing buffer.
-pub fn inject_loud_spike(samples: &mut [f32], sample_rate: u32, spike_db: f32) {
-    if samples.is_empty() {
-        return;
-    }
-    let center = samples.len() / 2;
-    let burst_len = (sample_rate as usize / 20).min(samples.len());
-    let start = center.saturating_sub(burst_len / 2);
-    let end = (start + burst_len).min(samples.len());
-    let gain = db_to_linear(spike_db);
-
-    for (idx, s) in samples[start..end].iter_mut().enumerate() {
-        let env = (PI * idx as f32 / burst_len as f32).sin();
-        let burst = env * 0.5 * (2.0 * PI * 440.0 * idx as f32 / sample_rate as f32).sin() * gain;
-        *s += burst;
-    }
-}

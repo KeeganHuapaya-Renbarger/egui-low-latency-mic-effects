@@ -136,7 +136,7 @@ impl LinkwitzRiley4 {
     }
 }
 
-/// Zero-latency 6-band Linkwitz-Riley downward expander.
+/// Zero-latency 6-band Linkwitz-Riley downward expander + Cutoff Threshold noise gate.
 pub struct BertomExpanderStage {
     config: ExpanderConfig,
     hpf_60: [Biquad; 2],
@@ -148,6 +148,12 @@ pub struct BertomExpanderStage {
     env_release: f32,
     env_release_low: f32,
     gain_smooth: f32,
+    gate_env: f32,
+    gate_gain: f32,
+    gate_attack: f32,
+    gate_release: f32,
+    gate_hold_samples: usize,
+    gate_hold_counter: usize,
 }
 
 impl BertomExpanderStage {
@@ -179,6 +185,12 @@ impl BertomExpanderStage {
             env_release: 1.0 - (-1.0 / (sr * 0.080)).exp(),
             env_release_low: 1.0 - (-1.0 / (sr * 0.090)).exp(),
             gain_smooth: 1.0 - (-1.0 / (sr * 0.015)).exp(),
+            gate_env: 0.0,
+            gate_gain: 1.0,
+            gate_attack: 1.0 - (-1.0 / (sr * 0.005)).exp(),
+            gate_release: 1.0 - (-1.0 / (sr * 0.120)).exp(),
+            gate_hold_samples: (sr * 0.120).round() as usize,
+            gate_hold_counter: 0,
         }
     }
 
@@ -250,6 +262,40 @@ impl BertomExpanderStage {
             }
 
             *sample = sum;
+
+            // Smooth downward noise gate controlled by Cutoff Threshold (-60 to 0 dBFS)
+            // 5 ms attack, 120 ms hold/release
+            let in_abs = x.abs();
+            if in_abs > self.gate_env {
+                self.gate_env += self.gate_attack * (in_abs - self.gate_env);
+            } else {
+                self.gate_env += self.gate_release * (in_abs - self.gate_env);
+            }
+            let gate_db = if self.gate_env <= 1e-6 {
+                -120.0
+            } else {
+                20.0 * self.gate_env.log10()
+            };
+            if gate_db >= self.config.threshold_dbfs {
+                self.gate_hold_counter = self.gate_hold_samples;
+            } else if self.gate_hold_counter > 0 {
+                self.gate_hold_counter -= 1;
+            }
+
+            let target_gate = if self.gate_hold_counter > 0 {
+                1.0_f32
+            } else {
+                // Smooth downward gate attenuation (-36 dB floor below threshold)
+                let below = (self.config.threshold_dbfs - gate_db).max(0.0);
+                db_to_linear((-below * 2.5).max(-36.0))
+            };
+            let g_coeff = if target_gate > self.gate_gain {
+                self.gate_attack
+            } else {
+                self.gate_release
+            };
+            self.gate_gain += g_coeff * (target_gate - self.gate_gain);
+            *sample *= self.gate_gain;
         }
     }
 }

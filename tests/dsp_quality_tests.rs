@@ -9,7 +9,7 @@ use egui_low_latency_mic_cleanup::dsp::{
 use hound::WavReader;
 use noise_gen::{
     apply_gain_db, db_to_linear, generate_electrical_hum_hiss, generate_pc_fan_ac,
-    generate_traffic_rumble, inject_loud_spike,
+    generate_traffic_rumble,
 };
 use rustfft::{num_complex::Complex, FftPlanner};
 
@@ -364,8 +364,7 @@ fn test_quiet_mic_intelligibility_and_gain_compensation() {
 fn test_brickwall_safety_ceiling_on_loud_spikes() {
     let paths = collect_wav_paths();
     let (mono, sr) = load_wav_mono(&paths[15]); // George English clip
-    let mut hot_speech = resample_linear_test(&mono, sr, INTERNAL_SAMPLE_RATE);
-    inject_loud_spike(&mut hot_speech, INTERNAL_SAMPLE_RATE, 18.0);
+    let hot_speech = apply_gain_db(&resample_linear_test(&mono, sr, INTERNAL_SAMPLE_RATE), 18.0);
 
     let mut pipeline = DspPipeline::new(
         INTERNAL_SAMPLE_RATE,
@@ -589,4 +588,135 @@ fn test_calibrated_developer_tiers_land_in_ideal_output_zone() {
             snap.output_syllable_dbfs
         );
     }
+}
+
+#[test]
+fn test_compressor_ratios_and_dynamic_range_leveling() {
+    use egui_low_latency_mic_cleanup::dsp::compressor::{CompressorConfig, KotelnikovCompressorStage};
+
+    let make_burst = |db: f32| -> Vec<f32> {
+        let amp = db_to_linear(db);
+        (0..INTERNAL_SAMPLE_RATE as usize / 2)
+            .map(|i| amp * (2.0 * PI * 1000.0 * i as f32 / INTERNAL_SAMPLE_RATE as f32).sin())
+            .collect()
+    };
+
+    let mut gr_by_ratio = Vec::new();
+    let mut range_by_ratio = Vec::new();
+
+    for ratio in [1.5_f32, 3.0, 6.0] {
+        let cfg = CompressorConfig {
+            ratio,
+            makeup_db: 0.0,
+            out_gain_db: 0.0,
+            ..CompressorConfig::default()
+        };
+        let mut comp = KotelnikovCompressorStage::new(INTERNAL_SAMPLE_RATE, cfg);
+
+        let mut quiet = make_burst(-30.0);
+        comp.process_in_place(&mut quiet);
+        let q_out = rms_dbfs(&quiet[quiet.len() / 2..]);
+
+        let mut mid = make_burst(-18.0);
+        comp.process_in_place(&mut mid);
+
+        let mut loud = make_burst(-6.0);
+        comp.process_in_place(&mut loud);
+        let l_out = rms_dbfs(&loud[loud.len() / 2..]);
+
+        gr_by_ratio.push(comp.gain_reduction_db());
+        range_by_ratio.push(l_out - q_out);
+    }
+
+    assert!(gr_by_ratio[0] > 0.5, "1.5:1 should report non-zero GR");
+    assert!(
+        gr_by_ratio[1] > gr_by_ratio[0] && gr_by_ratio[2] > gr_by_ratio[1],
+        "GR must increase monotonically with ratio: {:?}",
+        gr_by_ratio
+    );
+    assert!(
+        range_by_ratio[2] < range_by_ratio[0] && range_by_ratio[2] < 24.0,
+        "Dynamic range (-30 to -6 dBFS = 24 dB) must narrow with higher ratio: {:?}",
+        range_by_ratio
+    );
+}
+
+#[test]
+fn test_soft_knee_curvature_and_brickwall_ceiling() {
+    use egui_low_latency_mic_cleanup::dsp::limiter::{LimiterConfig, SoftKneeLimiterStage};
+
+    let mut hard = SoftKneeLimiterStage::new(LimiterConfig {
+        ceiling_dbfs: -1.0,
+        knee_db: 0.0,
+    });
+    let mut soft = SoftKneeLimiterStage::new(LimiterConfig {
+        ceiling_dbfs: -1.0,
+        knee_db: 12.0,
+    });
+
+    // At -5.0 dBFS (inside 12 dB soft knee [-13, +11], outside 0 dB hard knee)
+    let amp_m5 = db_to_linear(-5.0);
+    let mut buf_hard = vec![amp_m5; 64];
+    let mut buf_soft = vec![amp_m5; 64];
+    hard.process_in_place(&mut buf_hard);
+    soft.process_in_place(&mut buf_soft);
+
+    assert!(
+        (buf_hard[0] - amp_m5).abs() < 1e-5,
+        "Hard knee (0 dB) must leave -5.0 dBFS linear"
+    );
+    assert!(
+        buf_soft[0] < amp_m5 * 0.98,
+        "Soft knee (12 dB) must apply smooth early attenuation at -5.0 dBFS"
+    );
+
+    // At +6.0 dBFS input, both must clamp strictly <= -1.0 dBFS (0.8913)
+    let amp_p6 = db_to_linear(6.0);
+    let mut hot_hard = vec![amp_p6; 64];
+    let mut hot_soft = vec![amp_p6; 64];
+    hard.process_in_place(&mut hot_hard);
+    soft.process_in_place(&mut hot_soft);
+    assert!(hot_hard[0] <= 0.8913);
+    assert!(hot_soft[0] <= 0.8913);
+}
+
+#[test]
+fn test_cutoff_threshold_gate_silences_below_floor() {
+    use egui_low_latency_mic_cleanup::dsp::expander::{BertomExpanderStage, ExpanderConfig};
+
+    let mut exp = BertomExpanderStage::new(
+        INTERNAL_SAMPLE_RATE,
+        ExpanderConfig {
+            threshold_dbfs: -25.0,
+            ..ExpanderConfig::default()
+        },
+    );
+
+    // Below threshold (-38 dBFS) -> must attenuate strongly via downward noise gate
+    let amp_low = db_to_linear(-38.0);
+    let mut low_buf: Vec<f32> = (0..INTERNAL_SAMPLE_RATE as usize)
+        .map(|i| amp_low * (2.0 * PI * 440.0 * i as f32 / INTERNAL_SAMPLE_RATE as f32).sin())
+        .collect();
+    let in_low = rms_dbfs(&low_buf[low_buf.len() / 2..]);
+    exp.process_in_place(&mut low_buf);
+    let out_low = rms_dbfs(&low_buf[low_buf.len() / 2..]);
+    assert!(
+        in_low - out_low >= 20.0,
+        "Gate must attenuate below-threshold audio by >= 20 dB, got {:.2} dB",
+        in_low - out_low
+    );
+
+    // Above threshold (-12 dBFS) -> must pass unclipped (< 1.5 dB loss)
+    let amp_high = db_to_linear(-12.0);
+    let mut high_buf: Vec<f32> = (0..INTERNAL_SAMPLE_RATE as usize)
+        .map(|i| amp_high * (2.0 * PI * 440.0 * i as f32 / INTERNAL_SAMPLE_RATE as f32).sin())
+        .collect();
+    let in_high = rms_dbfs(&high_buf[high_buf.len() / 2..]);
+    exp.process_in_place(&mut high_buf);
+    let out_high = rms_dbfs(&high_buf[high_buf.len() / 2..]);
+    assert!(
+        (in_high - out_high).abs() < 1.5,
+        "Above-threshold speech must pass cleanly, got {:.2} dB delta",
+        in_high - out_high
+    );
 }
