@@ -1,4 +1,5 @@
 <div align="center">
+  <img src="./docs/media/icon.png" alt="Low-Latency Mic Effects Icon" width="128" height="128" />
   <h1>Low-Latency Mic Effects</h1>
   <p><strong>Low-latency, zero-allocation 5-stage real-time microphone DSP engine and desktop app for Windows.</strong></p>
 
@@ -10,6 +11,15 @@
     <img src="https://img.shields.io/badge/Languages-29-6f42c1?style=for-the-badge" alt="Languages 29" />
   </p>
 </div>
+
+---
+
+## Mode Showcase
+
+| **Simple Mode (Live Mic Processing)** | **Developer Mode (Diagnostics & Noise Mixer)** |
+| :---: | :---: |
+| ![Simple Mode](./docs/media/simple-mode.png) | ![Developer Mode](./docs/media/developer-mode.png) |
+| 5-row streamlined controls, live input/output meters with Ideal target zones, draggable Noise Threshold handle, and 5-second voice check recorder. | Calibrated input tier presets, synthetic noise generators (`PC Fan`, `Freeway Rumble`, `60 Hz Hum + Hiss`), and pipeline telemetry. |
 
 ---
 
@@ -31,7 +41,7 @@
 
 ## Quickstart
 
-- **Microsoft Store:** `https://apps.microsoft.com/detail/9P4G2DWS53HV` *(available once live)*
+- **Microsoft Store:** [Get Low-Latency Mic Effects on the Microsoft Store](https://apps.microsoft.com/detail/9P4G2DWS53HV) *(goes live after Microsoft Store approval)*
 - **Portable GitHub Release (No Install):** Download **`egui-low-latency-mic-effects-v1.0.0-windows-x64.zip`** from the [v1.0.0 Release](https://github.com/KeeganHuapaya-Renbarger/egui-low-latency-mic-effects/releases/tag/v1.0.0) page, extract anywhere on Windows 10/11 (x64), and run `egui-low-latency-mic-effects.exe`.
 
 ---
