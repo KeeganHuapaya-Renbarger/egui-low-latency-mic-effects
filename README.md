@@ -41,7 +41,7 @@
 
 ## Quickstart
 
-- **Microsoft Store:** [Get Low-Latency Mic Effects on the Microsoft Store](https://apps.microsoft.com/detail/9P4G2DWS53HV) *(goes live after Microsoft Store approval)*
+- **Microsoft Store:** [Get Low-Latency Mic Effects on the Microsoft Store](https://apps.microsoft.com/detail/9P4G2DWS53HV)
 - **Portable GitHub Release (No Install):** Download **`egui-low-latency-mic-effects-v1.0.0-windows-x64.zip`** from the [v1.0.0 Release](https://github.com/KeeganHuapaya-Renbarger/egui-low-latency-mic-effects/releases/tag/v1.0.0) page, extract anywhere on Windows 10/11 (x64), and run `egui-low-latency-mic-effects.exe`.
 
 ---
