@@ -21,19 +21,34 @@ impl Default for LimiterConfig {
     }
 }
 
-/// Zero-latency soft-knee safety limiter with brickwall ceiling at `-1.0 dBFS`.
+/// Zero-latency envelope-following soft-knee safety limiter with brickwall ceiling at `-1.0 dBFS`.
 pub struct SoftKneeLimiterStage {
     config: LimiterConfig,
+    alpha_attack: f32,
+    alpha_release: f32,
+    env: f32,
+    gain_linear: f32,
     last_peak_dbfs: f32,
     last_rms_dbfs: f32,
     last_gr_db: f32,
 }
 
 impl SoftKneeLimiterStage {
-    /// Create a new `SoftKneeLimiterStage`.
+    /// Create a new `SoftKneeLimiterStage` at 48,000 Hz.
     pub fn new(config: LimiterConfig) -> Self {
+        Self::with_sample_rate(48_000, config)
+    }
+
+    /// Create a new `SoftKneeLimiterStage` at `sample_rate`.
+    pub fn with_sample_rate(sample_rate: u32, config: LimiterConfig) -> Self {
+        let sr = (sample_rate as f32).max(1.0);
         Self {
             config,
+            // Fast 0.2 ms attack catches peaks; smooth 60 ms release avoids waveform bending
+            alpha_attack: 1.0 - (-1.0 / (0.0002 * sr)).exp(),
+            alpha_release: 1.0 - (-1.0 / (0.060 * sr)).exp(),
+            env: 0.0,
+            gain_linear: 1.0,
             last_peak_dbfs: -120.0,
             last_rms_dbfs: -120.0,
             last_gr_db: 0.0,
@@ -43,6 +58,15 @@ impl SoftKneeLimiterStage {
     /// Update limiter configuration without allocations.
     pub fn set_config(&mut self, config: LimiterConfig) {
         self.config = config;
+    }
+
+    /// Clear envelope, gain-reduction, and meter state.
+    pub fn reset(&mut self) {
+        self.env = 0.0;
+        self.gain_linear = 1.0;
+        self.last_peak_dbfs = -120.0;
+        self.last_rms_dbfs = -120.0;
+        self.last_gr_db = 0.0;
     }
 
     /// Process a buffer in-place with zero latency and zero allocations.
@@ -63,30 +87,47 @@ impl SoftKneeLimiterStage {
         for sample in buffer.iter_mut() {
             let x = *sample;
             let abs = x.abs();
-            let out = if abs <= 1e-6 {
-                x
+
+            // Envelope follower on signal magnitude (fast 0.2 ms attack, smooth 60 ms release)
+            if abs > self.env {
+                self.env += self.alpha_attack * (abs - self.env);
             } else {
-                let in_db = linear_to_dbfs(abs);
+                self.env += self.alpha_release * (abs - self.env);
+            }
+
+            let target_gain_db = if self.env <= 1e-6 {
+                0.0
+            } else {
+                let env_db = linear_to_dbfs(self.env);
                 let out_db = if knee <= 0.001 {
-                    in_db.min(ceiling_db)
-                } else if in_db <= knee_start {
-                    in_db
-                } else if in_db >= ceiling_db + knee {
+                    env_db.min(ceiling_db)
+                } else if env_db <= knee_start {
+                    env_db
+                } else if env_db >= ceiling_db + knee {
                     ceiling_db
                 } else {
                     // Smooth quadratic knee approaching ceiling_db
-                    let t = (in_db - knee_start) / (2.0 * knee);
+                    let t = (env_db - knee_start) / (2.0 * knee);
                     let compressed = knee_start + (2.0 * knee) * (t - 0.5 * t * t);
                     compressed.min(ceiling_db)
                 };
-                let gr = (in_db - out_db).max(0.0);
-                if gr > max_gr {
-                    max_gr = gr;
-                }
-                let scaled = x.signum() * db_to_linear(out_db);
-                // Hard brickwall safety clamp so floating-point rounding never exceeds ceiling
-                scaled.clamp(-ceiling_linear, ceiling_linear)
+                (out_db - env_db).min(0.0)
             };
+
+            let target_gain = db_to_linear(target_gain_db);
+            if target_gain < self.gain_linear {
+                self.gain_linear += self.alpha_attack * (target_gain - self.gain_linear);
+            } else {
+                self.gain_linear += self.alpha_release * (target_gain - self.gain_linear);
+            }
+
+            let gr = -target_gain_db;
+            if gr > max_gr {
+                max_gr = gr;
+            }
+
+            // Apply smoothed gain multiplier, then hard-clamp only as a last-resort safety net
+            let out = (x * self.gain_linear).clamp(-ceiling_linear, ceiling_linear);
 
             *sample = out;
             let out_abs = out.abs();

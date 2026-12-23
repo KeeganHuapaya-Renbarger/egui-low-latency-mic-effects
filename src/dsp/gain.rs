@@ -29,6 +29,9 @@ pub struct InputGainStage {
     samples_remaining: usize,
     auto_peak_cap: bool,
     ceiling_linear: f32,
+    peak_hold_samples: usize,
+    peak_hold_counter: usize,
+    peak_hold_env: f32,
     trim_linear: f32,
     sustain_env: f32,
     alpha_attack: f32,
@@ -45,6 +48,7 @@ impl InputGainStage {
     pub fn new(sample_rate: u32, config: InputGainConfig) -> Self {
         let sr = (sample_rate as f32).max(1.0);
         let ramp_samples = (sr * 0.005).round().max(1.0) as usize;
+        let peak_hold_samples = (sr * 0.010).round().max(1.0) as usize;
         let initial = db_to_linear(config.gain_db.clamp(-24.0, 40.0));
         Self {
             current_linear: initial,
@@ -54,6 +58,9 @@ impl InputGainStage {
             samples_remaining: 0,
             auto_peak_cap: config.auto_peak_cap,
             ceiling_linear: db_to_linear(-12.0),
+            peak_hold_samples,
+            peak_hold_counter: 0,
+            peak_hold_env: 0.0,
             trim_linear: 1.0,
             sustain_env: 0.0,
             alpha_attack: 1.0 - (-1.0 / (0.0015 * sr)).exp(),
@@ -77,9 +84,23 @@ impl InputGainStage {
         }
         self.auto_peak_cap = config.auto_peak_cap;
         if !self.auto_peak_cap {
+            self.peak_hold_counter = 0;
+            self.peak_hold_env = 0.0;
             self.trim_linear = 1.0;
             self.sustain_env = 0.0;
         }
+    }
+
+    /// Clear envelope, peak-hold, and gain-ramp state.
+    pub fn reset(&mut self) {
+        self.current_linear = self.target_linear;
+        self.samples_remaining = 0;
+        self.peak_hold_counter = 0;
+        self.peak_hold_env = 0.0;
+        self.trim_linear = 1.0;
+        self.sustain_env = 0.0;
+        self.last_peak_dbfs = -120.0;
+        self.last_rms_dbfs = -120.0;
     }
 
     /// Process a buffer in-place and update post-gain peak/RMS dBFS readings.
@@ -103,8 +124,17 @@ impl InputGainStage {
 
             if self.auto_peak_cap {
                 let raw_abs = out.abs();
-                let desired_trim = if raw_abs > self.ceiling_linear {
-                    (self.ceiling_linear / raw_abs).clamp(0.0625, 1.0)
+                if raw_abs >= self.peak_hold_env {
+                    self.peak_hold_env = raw_abs;
+                    self.peak_hold_counter = self.peak_hold_samples;
+                } else if self.peak_hold_counter > 0 {
+                    self.peak_hold_counter -= 1;
+                } else {
+                    self.peak_hold_env = raw_abs;
+                }
+
+                let desired_trim = if self.peak_hold_env > self.ceiling_linear {
+                    (self.ceiling_linear / self.peak_hold_env).clamp(0.0625, 1.0)
                 } else {
                     1.0
                 };

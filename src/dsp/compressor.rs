@@ -26,7 +26,7 @@ pub struct CompressorConfig {
     pub rms_release_ms: f32,
     /// Makeup gain in dB (default `+6.0`).
     pub makeup_db: f32,
-    /// Output gain in dB (default `+8.0`).
+    /// Output gain in dB (default `+5.0`).
     pub out_gain_db: f32,
 }
 
@@ -42,7 +42,7 @@ impl Default for CompressorConfig {
             peak_release_ms: 120.0,
             rms_release_ms: 400.0,
             makeup_db: 6.0,
-            out_gain_db: 8.0,
+            out_gain_db: 5.0,
         }
     }
 }
