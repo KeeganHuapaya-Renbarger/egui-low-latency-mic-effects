@@ -118,7 +118,7 @@ impl RnNoiseStage {
                     if self.grace_frames_remaining > 0 || vad_prob >= vad_thresh || strong_vocal_energy {
                         1.0_f32
                     } else {
-                        0.05012_f32 // -26.0 dB soft floor
+                        0.25119_f32 // -12.0 dB soft floor
                     };
 
                 let smooth = if target_gate > self.gate_gain { 0.30 } else { 0.08 };

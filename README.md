@@ -5,7 +5,7 @@
 
   <p>
     <a href="https://apps.microsoft.com/detail/9P4G2DWS53HV"><img src="https://img.shields.io/badge/Microsoft%20Store-9P4G2DWS53HV-0078d4?style=for-the-badge&logo=microsoft" alt="Microsoft Store" /></a>
-    <a href="https://github.com/KeeganHuapaya-Renbarger/egui-low-latency-mic-effects/releases/tag/v1.0.1"><img src="https://img.shields.io/badge/Release-v1.0.1-1f6aa5?style=for-the-badge" alt="Release v1.0.1" /></a>
+    <a href="https://github.com/KeeganHuapaya-Renbarger/egui-low-latency-mic-effects/releases/tag/v1.0.2"><img src="https://img.shields.io/badge/Release-v1.0.2-1f6aa5?style=for-the-badge" alt="Release v1.0.2" /></a>
     <a href="./LICENSE"><img src="https://img.shields.io/badge/License-Apache--2.0-2ea44f?style=for-the-badge" alt="License Apache-2.0" /></a>
     <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0078d4?style=for-the-badge" alt="Platform Windows 10/11 x64" />
     <img src="https://img.shields.io/badge/Languages-29-6f42c1?style=for-the-badge" alt="Languages 29" />
@@ -42,7 +42,7 @@
 ## Quickstart
 
 - **Microsoft Store:** [Get Low-Latency Mic Effects on the Microsoft Store](https://apps.microsoft.com/detail/9P4G2DWS53HV)
-- **Portable GitHub Release (No Install):** Download **`egui-low-latency-mic-effects-v1.0.1-windows-x64.zip`** from the [v1.0.1 Release](https://github.com/KeeganHuapaya-Renbarger/egui-low-latency-mic-effects/releases/tag/v1.0.1) page, extract anywhere on Windows 10/11 (x64), and run `egui-low-latency-mic-effects.exe`.
+- **Portable GitHub Release (No Install):** Download **`egui-low-latency-mic-effects-v1.0.2-windows-x64.zip`** from the [v1.0.2 Release](https://github.com/KeeganHuapaya-Renbarger/egui-low-latency-mic-effects/releases/tag/v1.0.2) page, extract anywhere on Windows 10/11 (x64), and run `egui-low-latency-mic-effects.exe`.
 
 ---
 
@@ -55,13 +55,13 @@
 
     powershell -ExecutionPolicy Bypass -File .\scripts\package_release.ps1
 
-Outputs `dist/egui-low-latency-mic-effects-v1.0.1-windows-x64.zip`.
+Outputs `dist/egui-low-latency-mic-effects-v1.0.2-windows-x64.zip`.
 
 ### Microsoft Store Package (`.msix`)
 
     powershell -ExecutionPolicy Bypass -File .\scripts\package_msix.ps1
 
-Stages the binary, `tests/audio/*.wav`, `msix/AppxManifest.xml`, `msix/Assets/*.png`, `LICENSE`, `THIRD_PARTY_NOTICES.md`, `PRIVACY.md`, and `README.md` into `dist/msix-staging/` and packs `dist/egui-low-latency-mic-effects-v1.0.1-x64.msix` using Windows SDK `makeappx.exe`.
+Stages the binary, `tests/audio/*.wav`, `msix/AppxManifest.xml`, `msix/Assets/*.png`, `LICENSE`, `THIRD_PARTY_NOTICES.md`, `PRIVACY.md`, and `README.md` into `dist/msix-staging/` and packs `dist/egui-low-latency-mic-effects-v1.0.2-x64.msix` using Windows SDK `makeappx.exe`.
 
 ---
 

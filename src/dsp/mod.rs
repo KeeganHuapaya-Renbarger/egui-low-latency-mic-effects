@@ -155,9 +155,14 @@ impl DspPipeline {
         self.noise_threshold_dbfs = config.expander.threshold_dbfs;
     }
 
-    /// Internal 48 kHz processing latency in samples (`480` when RNNoise is enabled, `0` when bypassed).
+    /// Internal 48 kHz processing latency in samples (`480` RNNoise + `72` Stage 5 lookahead = `552`, or `72` when RNNoise is bypassed).
     pub fn latency_samples(&self) -> usize {
-        self.denoise.latency_samples()
+        self.denoise.latency_samples() + self.limiter.lookahead_samples()
+    }
+
+    /// Internal 48 kHz DSP latency in milliseconds (`11.5 ms` with RNNoise ON, `1.5 ms` when bypassed).
+    pub fn latency_ms(&self) -> f32 {
+        (self.latency_samples() as f32 / INTERNAL_SAMPLE_RATE as f32) * 1000.0
     }
 
     /// Lock-free telemetry handle.

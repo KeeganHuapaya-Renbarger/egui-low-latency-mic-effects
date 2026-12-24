@@ -8,6 +8,7 @@ use cpal::{BufferSize, Sample, SampleFormat, SizedSample, Stream, StreamConfig};
 use ringbuf::traits::{Consumer, Observer, Producer, Split};
 use ringbuf::HeapRb;
 
+use crate::dsp::limiter::LOOKAHEAD_MS;
 use crate::dsp::resampler::WindowedSincResampler;
 use crate::dsp::{DspConfig, DspPipeline, INTERNAL_SAMPLE_RATE};
 
@@ -339,10 +340,12 @@ impl AudioBackend for WasapiAudioEngine {
             input_buffer_frames: in_frames,
             output_buffer_frames: out_frames,
             input_buffer_ms: (in_frames as f32 / in_rate as f32) * 1000.0,
-            dsp_latency_ms: if self.current_config.denoise.enabled && !self.bypass_dsp {
-                10.0
-            } else {
+            dsp_latency_ms: if self.bypass_dsp {
                 0.0
+            } else if self.current_config.denoise.enabled {
+                10.0 + LOOKAHEAD_MS
+            } else {
+                LOOKAHEAD_MS
             },
             output_buffer_ms: (out_frames as f32 / out_rate as f32) * 1000.0,
             stream_healthy: true,
@@ -722,10 +725,12 @@ impl AudioBackend for WasapiAudioEngine {
 
     fn update_dsp_config(&mut self, config: DspConfig) {
         self.current_config = config;
-        self.diagnostics.dsp_latency_ms = if config.denoise.enabled && !self.bypass_dsp {
-            10.0
-        } else {
+        self.diagnostics.dsp_latency_ms = if self.bypass_dsp {
             0.0
+        } else if config.denoise.enabled {
+            10.0 + LOOKAHEAD_MS
+        } else {
+            LOOKAHEAD_MS
         };
         self.push_ctrl(ControlMsg::SetDsp(config));
         self.push_mon(MonitorMsg::SetDsp(config));
@@ -733,12 +738,13 @@ impl AudioBackend for WasapiAudioEngine {
 
     fn set_bypass_dsp(&mut self, bypass: bool) {
         self.bypass_dsp = bypass;
-        self.diagnostics.dsp_latency_ms =
-            if self.current_config.denoise.enabled && !self.bypass_dsp {
-                10.0
-            } else {
-                0.0
-            };
+        self.diagnostics.dsp_latency_ms = if self.bypass_dsp {
+            0.0
+        } else if self.current_config.denoise.enabled {
+            10.0 + LOOKAHEAD_MS
+        } else {
+            LOOKAHEAD_MS
+        };
         self.push_ctrl(ControlMsg::SetBypass(bypass));
         self.push_mon(MonitorMsg::SetBypass(bypass));
     }

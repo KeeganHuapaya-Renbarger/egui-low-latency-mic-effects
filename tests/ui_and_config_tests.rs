@@ -10,6 +10,7 @@ use egui_low_latency_mic_effects::audio::{
     cap_ring_buffer_latency, AudioBackend, AudioDiagnostics, AudioSnapshot, RecorderState,
 };
 use egui_low_latency_mic_effects::config::{AppConfig, ConfigManager};
+use egui_low_latency_mic_effects::dsp::limiter::LOOKAHEAD_MS;
 use egui_low_latency_mic_effects::dsp::DspConfig;
 use egui_low_latency_mic_effects::fonts::FontGroup;
 use egui_low_latency_mic_effects::i18n::{strings_for, Language};
@@ -131,10 +132,12 @@ impl AudioBackend for MockAudioBackend {
 
     fn snapshot(&self) -> AudioSnapshot {
         let s = self.state.lock().unwrap();
-        let dsp_latency_ms = if s.last_config.denoise.enabled && !s.bypass_dsp {
-            10.0
-        } else {
+        let dsp_latency_ms = if s.bypass_dsp {
             0.0
+        } else if s.last_config.denoise.enabled {
+            10.0 + LOOKAHEAD_MS
+        } else {
+            LOOKAHEAD_MS
         };
         AudioSnapshot {
             post_gain_peak_dbfs: -15.0,
@@ -243,17 +246,17 @@ fn test_egui_headless_tabs_rnnoise_latency_developer_noise_and_recorder() {
     let app = MicCleanupApp::new_for_test(Box::new(backend));
     let mut harness = Harness::new_ui_state(|ui, app| app.render_ui(ui), app);
 
-    // 1. Default tab is Simple, RNNoise is ON (10.0 ms DSP + 10.67 ms buffers = 20.7 ms)
+    // 1. Default tab is Simple, RNNoise is ON (11.5 ms DSP + 10.67 ms buffers = 22.2 ms)
     harness.run();
     assert_eq!(harness.state().active_tab, ActiveTab::Simple);
     assert!(harness.state().config.active.dsp.denoise.enabled);
-    harness.get_by_label("20.7 ms");
+    harness.get_by_label("22.2 ms");
 
-    // 2. Toggle AI Voice Isolation OFF -> DSP latency drops to 0.0 ms (10.7 ms total)
+    // 2. Toggle AI Voice Isolation OFF -> DSP latency drops to 1.5 ms (12.2 ms total)
     harness.get_by_label("AI Isolation: ON").click();
     harness.run();
     assert!(!harness.state().config.active.dsp.denoise.enabled);
-    harness.get_by_label("10.7 ms");
+    harness.get_by_label("12.2 ms");
 
     // 3. Bottom Mic Check bar: Record Sample (5s) -> Stop, Play Processed Sample, Play Original Sample
     harness.get_by_label("Record Sample (5s)").click();

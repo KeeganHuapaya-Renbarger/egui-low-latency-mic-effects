@@ -187,7 +187,7 @@ impl BertomExpanderStage {
             gain_smooth: 1.0 - (-1.0 / (sr * 0.015)).exp(),
             gate_env: 0.0,
             gate_gain: 1.0,
-            gate_attack: 1.0 - (-1.0 / (sr * 0.005)).exp(),
+            gate_attack: 1.0 - (-1.0 / (sr * 0.0015)).exp(),
             gate_release: 1.0 - (-1.0 / (sr * 0.120)).exp(),
             gate_hold_samples: (sr * 0.120).round() as usize,
             gate_hold_counter: 0,
@@ -264,7 +264,7 @@ impl BertomExpanderStage {
             *sample = sum;
 
             // Smooth downward noise gate controlled by Cutoff Threshold (-60 to 0 dBFS)
-            // 5 ms attack, 120 ms hold/release
+            // 1.5 ms attack, 120 ms hold/release
             let in_abs = x.abs();
             if in_abs > self.gate_env {
                 self.gate_env += self.gate_attack * (in_abs - self.gate_env);

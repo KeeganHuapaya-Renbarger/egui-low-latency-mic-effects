@@ -1,6 +1,6 @@
 [package]
 name = "egui-low-latency-mic-effects"
-version = "1.0.1"
+version = "1.0.2"
 edition = "2021"
 license = "Apache-2.0"
 description = "Low-latency zero-allocation 5-stage real-time microphone cleanup DSP engine and desktop app"
